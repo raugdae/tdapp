@@ -35,6 +35,8 @@ export interface Config {
   currency: string;
   jokersPerMonth: number;
   webDist: string;
+  tz: string;
+  vapid: { publicKey: string; privateKey: string; subject: string } | null;
 }
 
 let cached: Config | undefined;
@@ -76,6 +78,10 @@ export function loadConfig(): Config {
     sessionMaxMs: int('SESSION_MAX_DAYS', 30) * 86400_000,
     currency: str('CURRENCY', 'CHF'),
     jokersPerMonth: int('JOKERS_PER_MONTH', 2),
+    tz: process.env.TZ || 'Europe/Zurich',
+    vapid: process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY
+      ? { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY, subject: process.env.VAPID_SUBJECT || `mailto:admin@${appUrl.hostname}` }
+      : null,
     webDist: path.resolve(process.env.WEB_DIST ?? path.join(import.meta.dirname, '../../web/dist')),
   };
   return cached;

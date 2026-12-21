@@ -66,6 +66,7 @@ export const tasks: ResourceDef = {
     if (mode === 'update' && data.parent_id !== undefined && data.parent_id === existing?.id) {
       throw badRequest('Une tâche ne peut pas être sa propre parente');
     }
+    if (data.remind_at !== undefined && data.remind_at !== existing?.remind_at) data.reminded_at = null;
     if (data.status === 'done' && existing?.status !== 'done') data.completed_at = nowIso();
     if (data.status && data.status !== 'done') data.completed_at = null;
   },
@@ -117,6 +118,7 @@ export const documents: ResourceDef = {
     currency: CURRENCY,
     reference: ns(100),
     status: enumOf(DOC_STATUS),
+    file_id: nref('files'),
     extracted: { type: 'json', nullable: true },
     notes: ntext(),
   },
@@ -360,6 +362,7 @@ export const notifications: ResourceDef = {
   table: 'notifications',
   entity: 'notification',
   shape: { title: s(200, true), body: ntext(2000), url: ns(300), read_at: { type: 'datetime', nullable: true } },
+  filters: { read_at: { type: 'datetime', nullable: true } },
   sortable: ['created_at'],
   defaultSort: '-created_at',
 };
@@ -370,7 +373,7 @@ export const auditLog: ResourceDef = {
   entity: 'audit',
   shape: {},
   ops: { list: true, get: true, create: false, update: false, delete: false },
-  filters: { action: s(40), entity: s(40), channel: enumOf(['web', 'mcp', 'cli'] as const) },
+  filters: { action: s(40), entity: s(40), channel: enumOf(['web', 'mcp', 'cli', 'shortcut'] as const) },
   sortable: ['ts'],
   defaultSort: '-ts',
   present: jsonParse('details'),

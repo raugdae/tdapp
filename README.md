@@ -25,7 +25,7 @@ apps/
 
 ```bash
 npm install
-cp .env.example .env            # puis: npm run gen:key → coller dans MASTER_KEY
+cp .env.example .env            # puis: npm run gen:key → coller MASTER_KEY et VAPID_* dans .env
 npm run seed                    # données de démo (utilisateur « demo »)
 npm run dev:api                 # http://localhost:3000
 npm run dev:web                 # http://localhost:5173  ← ouvrir celle-ci
@@ -42,7 +42,8 @@ ajoutez la clé affichée par le seed dans votre application d'authentification,
 git clone <repo> tdapp && cd tdapp
 cp .env.example .env
 # Renseigner : APP_URL=https://<sous-domaine>, TDAPP_HOST=<sous-domaine>,
-#              MASTER_KEY (docker run --rm node:26-alpine node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"),
+#              MASTER_KEY + VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY (npm run gen:key, ou après le build :
+#              docker compose run --rm tdapp node src/cli/gen-key.ts), VAPID_SUBJECT=mailto:vous@…
 #              TRAEFIK_NETWORK / TRAEFIK_CERTRESOLVER selon votre Traefik
 docker compose up -d --build
 docker compose exec tdapp node src/cli/create-user.ts     # création du compte + TOTP + codes de récupération
@@ -66,15 +67,18 @@ docker compose exec tdapp node src/cli/backup.ts --keep 14   # → volume /data/
 - **CRUD** : validation stricte par schéma, liste blanche des colonnes (champs inconnus refusés → pas d'assignation de masse), requêtes préparées uniquement, intégrité référentielle SQLite, **journal d'audit** de chaque création / modification (avec diff) / suppression.
 - **Comptabilité** : écritures équilibrées obligatoires, écritures validées immuables (correction par contre-passation).
 - Chiffrement AES-256-GCM (sous-clés HKDF) des secrets TOTP et des pièces jointes ; en-têtes CSP stricts, HSTS, `frame-ancestors 'none'`.
+- **Pièces jointes** : type réel vérifié par signature binaire, 15 Mo max, chiffrées sur disque, servies avec `CSP: sandbox`.
+- **Jetons d'API** (Raccourci iOS) : portée `upload` uniquement (dépôt, aucune lecture), révocables, hachés en base.
+- **Web Push** : VAPID + chiffrement RFC 8291 implémentés sans dépendance ; seuls les services push connus (Apple, Google, Mozilla, Microsoft) sont contactés (anti-SSRF).
 - Conteneur : utilisateur non-root, système de fichiers en lecture seule, `cap_drop: ALL`, `no-new-privileges`.
 - Secrets uniquement via `.env` (jamais commité).
 
 ## Feuille de route
 
 - [x] **Phase 1** — socle : monorepo, auth forte, modèle de données complet, CRUD sécurisé, grand journal, enveloppes, jokers, données de démo, Docker, CI
-- [ ] **Phase 2** — pièces jointes chiffrées (photo de facture/courrier), planificateur de rangement dans les créneaux, rappels
-- [ ] **Phase 3** — import bancaire (CSV / ISO 20022 CAMT.053), rapprochement assisté débits ↔ tickets, relances de justificatifs
-- [ ] **Phase 4** — serveur MCP (OAuth 2.1) pour claude.ai / Claude Desktop : « voici une photo de facture » → document + tâche + paiement planifié ; notifications Web Push ; Raccourcis iOS
+- [x] **Phase 2** — pièces jointes chiffrées (photo de facture/courrier), [Raccourci iPhone](docs/raccourci-ios.md) avec jeton à portée limitée, planificateur de rangement dans les créneaux (découpage en modules), rappels et notifications Web Push
+- [ ] **Phase 3** — import bancaire ISO 20022 camt.053 (Raiffeisen), rapprochement assisté débits ↔ tickets, relances de justificatifs
+- [ ] **Phase 4** — serveur MCP (OAuth 2.1) pour claude.ai / Claude Desktop : lecture des documents « À trier » → émetteur, montant, échéance, tâche + paiement planifié
 
 ## Licence
 

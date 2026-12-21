@@ -57,7 +57,28 @@ async function request<T>(method: Method, path: string, body?: unknown, retried 
   throw apiErr;
 }
 
+/** Envoi d'un fichier brut (photo, PDF). Le serveur vérifie le type réel. */
+async function uploadFile<T>(path: string, file: Blob, params: Params = {}, retried = false): Promise<T> {
+  const name = file instanceof File ? file.name : undefined;
+  const url = path + qs({ ...params, filename: name });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST', credentials: 'same-origin', body: file,
+      headers: { 'X-TDApp-CSRF': '1', 'Content-Type': 'application/octet-stream', Accept: 'application/json' },
+    });
+  } catch {
+    throw new ApiError(0, 'network', 'Serveur injoignable. Vérifiez votre connexion.');
+  }
+  const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+  if (res.ok) return data as T;
+  if (res.status === 401) handlers.onUnauthorized();
+  if (res.status === 403 && data.error === 'reauth_required' && !retried && (await handlers.reauth())) return uploadFile<T>(path, file, params, true);
+  throw new ApiError(res.status, data.error ?? 'error', data.message ?? `Erreur ${res.status}`);
+}
+
 export const api = {
+  upload: uploadFile,
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
@@ -101,7 +122,7 @@ export interface Project {
 export interface Doc {
   id: number; kind: string; title: string; issuer: string | null; received_on: string | null;
   due_on: string | null; amount_cents: number | null; currency: string; reference: string | null;
-  status: 'inbox' | 'todo' | 'done' | 'archived'; notes: string | null;
+  status: 'inbox' | 'todo' | 'done' | 'archived'; notes: string | null; file_id: number | null;
 }
 export interface Availability {
   id: number; label: string | null; weekday: number | null; on_date: string | null; start_time: string; end_time: string;
@@ -173,3 +194,16 @@ export interface Passkey { id: number; name: string; created_at: string; last_us
 export interface AuditRow {
   id: number; ts: string; action: string; entity: string | null; entity_id: number | null; details: unknown; ip: string | null; channel: string;
 }
+
+export interface ScheduleBlock {
+  id: number; task_id: number; start_at: string; end_at: string; locked: number; title: string; status: Task['status'];
+  category: Task['category']; estimate_minutes: number | null; project_id: number | null; project_title: string | null; area: string | null;
+}
+export interface PlanResult {
+  blocks: { task_id: number; title: string; start_at: string; end_at: string; part: number; parts: number }[];
+  unscheduled: { task_id: number; title: string; remaining_minutes: number; reason: string }[];
+  free_minutes_left: number;
+}
+export interface Notification { id: number; title: string; body: string | null; url: string | null; created_at: string; read_at: string | null }
+export interface ApiToken { id: number; name: string; scope: string; created_at: string; last_used_at: string | null; expires_at: string | null }
+export interface PushSub { id: number; label: string | null; service: string; created_at: string; failures: number; last_error: string | null }

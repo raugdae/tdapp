@@ -25,6 +25,8 @@ export interface AuthInfo {
   sessionId: number;
   stage: 'mfa_pending' | 'active';
   reauthAt: string | null;
+  /** 'token' = jeton d'API (sessionId = 0) */
+  via?: 'session' | 'token';
 }
 
 export interface Ctx {
@@ -51,7 +53,9 @@ export interface RouteOptions {
   /** Exige une ré-authentification récente (minutes) */
   recentAuthMinutes?: number;
   /** Clé de limitation de débit spécifique (ex: 'auth') */
-  rateLimit?: 'auth' | 'default';
+  rateLimit?: 'auth' | 'upload' | 'default';
+  /** Route aussi accessible avec un jeton d'API (Authorization: Bearer) de cette portée */
+  tokenScope?: 'upload';
 }
 
 interface Route {

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useAuth } from './auth';
 import { Link, usePath, isActive } from './router';
 import { useFetch, useToasts } from './hooks';
-import type { Page, Question } from './api';
+import type { Page, Question, Notification } from './api';
 import { Loading } from './components/ui';
 import { LoginPage } from './pages/Login';
 import { DashboardPage } from './pages/Dashboard';
@@ -12,6 +12,7 @@ import { DocumentsPage } from './pages/Documents';
 import { FinancePage } from './pages/finance/Finance';
 import { QuestionsPage } from './pages/Questions';
 import { SettingsPage } from './pages/Settings';
+import { NotificationsPage } from './pages/Notifications';
 
 const NAV = [
   { to: '/', label: 'Tableau de bord', short: 'Accueil', icon: '🏠', exact: true },
@@ -19,6 +20,7 @@ const NAV = [
   { to: '/rangement', label: 'Rangement', short: 'Rangement', icon: '📦' },
   { to: '/documents', label: 'Documents', short: 'Docs', icon: '📄' },
   { to: '/finances', label: 'Finances', short: 'Finances', icon: '💶' },
+  { to: '/notifications', label: 'Notifications', short: 'Notifs', icon: '🔔', desktopOnly: true },
   { to: '/questions', label: 'Questions', short: 'Questions', icon: '❓', desktopOnly: true },
   { to: '/parametres', label: 'Paramètres', short: 'Réglages', icon: '⚙️', desktopOnly: true },
 ];
@@ -29,6 +31,11 @@ function Shell() {
   const { reload } = q;
   useEffect(() => { reload(); }, [path, reload]);
   const open = q.data?.total ?? 0;
+  const notif = useFetch<Page<Notification>>('/api/notifications?read_at=null&limit=1');
+  const reloadNotif = notif.reload;
+  useEffect(() => { reloadNotif(); }, [path, reloadNotif]);
+  useEffect(() => { const t = setInterval(reloadNotif, 60_000); return () => clearInterval(t); }, [reloadNotif]);
+  const unread = notif.data?.total ?? 0;
   const toasts = useToasts();
 
   const page = (() => {
@@ -38,6 +45,7 @@ function Shell() {
     if (isActive(path, '/documents')) return <DocumentsPage />;
     if (isActive(path, '/finances')) return <FinancePage />;
     if (isActive(path, '/questions')) return <QuestionsPage />;
+    if (isActive(path, '/notifications')) return <NotificationsPage onChange={reloadNotif} />;
     if (isActive(path, '/parametres')) return <SettingsPage />;
     return (
       <div className="page"><h1>Page introuvable</h1><p><Link to="/">Retour au tableau de bord</Link></p></div>
@@ -54,6 +62,7 @@ function Shell() {
             <Link key={n.to} to={n.to} className={isActive(path, n.to, n.exact) ? 'active' : ''} aria-current={isActive(path, n.to, n.exact) ? 'page' : undefined}>
               <span aria-hidden="true">{n.icon}</span> {n.label}
               {n.to === '/questions' && open > 0 && <span className="count">{open}</span>}
+              {n.to === '/notifications' && unread > 0 && <span className="count">{unread}</span>}
             </Link>
           ))}
         </nav>
@@ -61,6 +70,7 @@ function Shell() {
       <header className="topbar">
         <span className="brand">TDApp</span>
         <span className="spacer" />
+        <Link to="/notifications" className="top-link" aria-label={`Notifications non lues : ${unread}`}>🔔{unread > 0 && <span className="count">{unread}</span>}</Link>
         <Link to="/questions" className="top-link" aria-label={`Questions ouvertes : ${open}`}>❓{open > 0 && <span className="count">{open}</span>}</Link>
         <Link to="/parametres" className="top-link" aria-label="Paramètres">⚙️</Link>
       </header>

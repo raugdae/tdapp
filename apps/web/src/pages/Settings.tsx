@@ -5,6 +5,7 @@ import { attempt, confirmDo, errMsg, toast, useFetch } from '../hooks';
 import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { b64uToBuf, bufToB64u, fmtDateTime } from '../format';
+import { PushCard, TokensCard } from './Devices';
 
 export function SettingsPage() {
   const { me, logout } = useAuth();
@@ -26,6 +27,8 @@ export function SettingsPage() {
       </Card>
       <SessionsCard />
       <PasskeysCard />
+      <PushCard />
+      <TokensCard />
       <SecurityCard />
       <AuditCard />
     </div>

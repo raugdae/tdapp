@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { api, type Doc } from '../api';
 import { attempt, useList } from '../hooks';
 import { useAuth } from '../auth';
@@ -21,6 +21,30 @@ export function DocumentsPage() {
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Doc | 'new' | null>(null);
   const list = useList<Doc>('documents', { kind, status, q: q.trim(), sort: '-created_at' });
+  const [busy, setBusy] = useState(false);
+  const newFile = useRef<HTMLInputElement>(null);
+  const attachFile = useRef<HTMLInputElement>(null);
+  const attachTarget = useRef<Doc | null>(null);
+
+  const onNewFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    setBusy(true);
+    await attempt(() => api.upload('/api/inbox', f, { kind: kind || 'other' }), 'Document ajouté à la boîte de réception');
+    setBusy(false);
+    list.reload();
+  };
+  const onAttach = async (e: ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    const d = attachTarget.current;
+    e.target.value = '';
+    if (!f || !d) return;
+    setBusy(true);
+    await attempt(() => api.upload(`/api/documents/${d.id}/file`, f), 'Fichier joint');
+    setBusy(false);
+    list.reload();
+  };
 
   const fields: FieldDef[] = [
     { name: 'kind', label: 'Type', type: 'select', required: true, options: opts(DOC_KINDS) },
@@ -46,8 +70,14 @@ export function DocumentsPage() {
   return (
     <div className="page">
       <PageHeader title="Documents">
-        <button type="button" className="primary" onClick={() => setEditing('new')}>＋ Nouveau document</button>
+        <button type="button" className="primary" disabled={busy} onClick={() => newFile.current?.click()}>
+          {busy ? 'Envoi…' : '📷 Photo / PDF'}
+        </button>
+        <button type="button" onClick={() => setEditing('new')}>＋ Saisie manuelle</button>
+        <input ref={newFile} type="file" accept="image/*,application/pdf" hidden onChange={(e) => void onNewFile(e)} />
+        <input ref={attachFile} type="file" accept="image/*,application/pdf" hidden onChange={(e) => void onAttach(e)} />
       </PageHeader>
+      <p className="muted">Les photos arrivent dans « À trier ». Claude (via MCP) les lira pour remplir émetteur, montant et échéance.</p>
       <div className="filters">
         <div className="field"><label htmlFor="d-kind">Type</label>
           <select id="d-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -83,6 +113,9 @@ export function DocumentsPage() {
             </div>
             {d.notes && <p>{d.notes}</p>}
             <div className="card-foot">
+              {d.file_id
+                ? <a className="btn small" href={`/api/files/${d.file_id}`} target="_blank" rel="noopener">📎 Pièce jointe</a>
+                : <button type="button" className="small" disabled={busy} onClick={() => { attachTarget.current = d; attachFile.current?.click(); }}>📎 Joindre</button>}
               <button type="button" className="small" onClick={() => void makeTask(d)}>Créer une tâche</button>
               <button type="button" className="small" onClick={() => navigate('/taches')}>Voir les tâches</button>
               <span className="spacer" />

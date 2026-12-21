@@ -11,6 +11,10 @@ import { registerAuthRoutes } from './auth/routes.ts';
 import { registerResource } from './resources/crud.ts';
 import { ALL_RESOURCES } from './resources/definitions.ts';
 import { registerFinanceRoutes } from './finance/routes.ts';
+import { registerFileRoutes, RAW_SENT } from './files/routes.ts';
+import { registerTokenRoutes, resolveToken } from './auth/tokens.ts';
+import { registerScheduleRoutes } from './schedule/routes.ts';
+import { registerPushRoutes } from './notify/routes.ts';
 
 export const CSRF_HEADER = 'x-tdapp-csrf';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -19,6 +23,10 @@ export function buildRouter(): Router {
   const r = new Router();
   registerAuthRoutes(r);
   registerFinanceRoutes(r);
+  registerFileRoutes(r);
+  registerTokenRoutes(r);
+  registerScheduleRoutes(r);
+  registerPushRoutes(r);
   for (const def of ALL_RESOURCES) registerResource(r, def);
   return r;
 }
@@ -40,6 +48,7 @@ export function createApp(db: DB, config: Config) {
   const router = buildRouter();
   const globalLimiter = new RateLimiter(600, 60_000);
   const authLimiter = new RateLimiter(config.env === 'test' ? 1000 : 10, 60_000);
+  const uploadLimiter = new RateLimiter(30, 60_000);
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     securityHeaders(res, config.cookieSecure);
@@ -64,8 +73,12 @@ export function createApp(db: DB, config: Config) {
         throw new HttpError(429, 'rate_limited', 'Trop de requêtes');
       }
 
+      // Jeton d'API (Raccourci iOS) : pas de cookie ambiant → pas de risque CSRF, mais portée strictement limitée
+      const bearer = req.headers.authorization;
+      const usesToken = typeof bearer === 'string' && bearer.startsWith('Bearer ');
+
       // ---- Anti-CSRF : en-tête personnalisé (force un preflight cross-origin, jamais autorisé) + contrôle d'origine
-      if (!SAFE_METHODS.has(method)) {
+      if (!SAFE_METHODS.has(method) && !usesToken) {
         if (req.headers[CSRF_HEADER] !== '1') throw forbidden('En-tête anti-CSRF manquant');
         const origin = req.headers.origin;
         if (origin && origin !== config.appOrigin) throw forbidden('Origine refusée');
@@ -86,8 +99,22 @@ export function createApp(db: DB, config: Config) {
         }
       }
 
-      const cookies = parseCookies(req.headers.cookie);
-      const auth = resolveSession(db, config, cookies[cookieName(config)]);
+      if (route.opts.rateLimit === 'upload') {
+        const w = uploadLimiter.check(`${ip}:upload`);
+        if (w) {
+          res.setHeader('Retry-After', String(w));
+          throw new HttpError(429, 'rate_limited', 'Trop d’envois, réessayez plus tard');
+        }
+      }
+
+      const cookies = usesToken ? {} : parseCookies(req.headers.cookie);
+      let auth = usesToken ? null : resolveSession(db, config, cookies[cookieName(config)]);
+      if (usesToken) {
+        if (!route.opts.tokenScope) throw forbidden('Ce jeton ne donne pas accès à cette ressource');
+        const t = resolveToken(db, bearer);
+        if (!t || t.scope !== route.opts.tokenScope) throw unauthorized('Jeton invalide ou expiré');
+        auth = { userId: t.userId, sessionId: 0, stage: 'active', reauthAt: null, via: 'token' };
+      }
       const level = route.opts.auth ?? 'user';
       if (level === 'user' && auth?.stage !== 'active') throw unauthorized();
       if (level === 'mfa' && auth?.stage !== 'mfa_pending') throw unauthorized('Étape de connexion invalide');
@@ -104,6 +131,7 @@ export function createApp(db: DB, config: Config) {
         body: () => (bodyPromise ??= readJson(req)),
       };
       const result = await route.handler(ctx);
+      if (result === RAW_SENT) return;
       sendJson(res, res.statusCode && res.statusCode !== 200 ? res.statusCode : 200, result ?? { ok: true });
     } catch (e) {
       const he = mapError(e);

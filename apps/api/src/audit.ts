@@ -7,7 +7,7 @@ export interface AuditEvent {
   entityId?: number | bigint | null;
   details?: unknown;
   ip?: string;
-  channel?: 'web' | 'mcp' | 'cli';
+  channel?: 'web' | 'mcp' | 'cli' | 'shortcut';
 }
 
 const SENSITIVE = /password|secret|token|code_hash|public_key/i;

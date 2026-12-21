@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 process.env.NODE_ENV = 'test';
 process.env.APP_URL = 'http://localhost:5173';
 process.env.DB_PATH = ':memory:';
+process.env.DATA_DIR = (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'tdapp-test-'));
 process.env.WEB_DIST = new URL('./fixtures/web', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 const { loadConfig, resetConfig } = await import('../src/config.ts');

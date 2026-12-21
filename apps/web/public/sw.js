@@ -1,6 +1,6 @@
 // Service worker minimal : met en cache uniquement le shell applicatif et les assets statiques.
 // Les appels /api/* ne sont JAMAIS mis en cache ni interceptés.
-const CACHE = 'tdapp-shell-v1';
+const CACHE = 'tdapp-shell-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -34,4 +34,30 @@ self.addEventListener('fetch', (e) => {
       })),
     );
   }
+});
+
+// ---- Notifications push (rappels, échéances, nouveaux documents)
+self.addEventListener('push', (e) => {
+  let data = { title: 'TDApp', body: '', url: '/' };
+  try { data = { ...data, ...e.data.json() }; } catch { /* message vide */ }
+  e.waitUntil(self.registration.showNotification(data.title, {
+    body: data.body || undefined,
+    tag: data.tag,
+    icon: '/icon.svg',
+    badge: '/icon.svg',
+    data: { url: typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/' },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = e.notification.data?.url || '/';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+      for (const w of wins) {
+        if (new URL(w.url).origin === self.location.origin) { w.navigate(url); return w.focus(); }
+      }
+      return self.clients.openWindow(url);
+    }),
+  );
 });

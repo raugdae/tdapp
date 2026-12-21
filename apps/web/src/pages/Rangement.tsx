@@ -5,6 +5,7 @@ import { Badge, Card, Empty, ErrorBox, Loading, PageHeader } from '../components
 import { FormModal, opts, type FieldDef } from '../components/Form';
 import { WEEKDAYS, fmtDate, fmtMinutes } from '../format';
 import { TaskFormModal, TaskRow, isOpen, toggleDone } from './taskParts';
+import { AgendaSection } from './Agenda';
 
 const PROJECT_STATUS: [string, string][] = [['active', 'Actif'], ['paused', 'En pause'], ['done', 'Terminé'], ['archived', 'Archivé']];
 
@@ -31,6 +32,7 @@ export function RangementPage() {
         {projects.items.map((p) => <ProjectCard key={p.id} project={p} onEdit={() => setEditing(p)} />)}
       </div>
 
+      <AgendaSection />
       <AvailabilitySection />
 
       {editing && (
@@ -111,7 +113,7 @@ function AvailabilitySection() {
       <PageHeader title="Disponibilités">
         <button type="button" onClick={() => setEditing('new')}>＋ Fenêtre</button>
       </PageHeader>
-      <p className="muted">Indiquez quand vous pouvez ranger. La planification automatique des tâches dans ces fenêtres arrive en phase 2.</p>
+      <p className="muted">Indiquez quand vous pouvez ranger : l’agenda ci-dessus répartit les tâches estimées dans ces fenêtres.</p>
       <ErrorBox error={av.error} />
       {av.loaded && !sorted.length && <Empty>Aucune disponibilité définie.</Empty>}
       <ul className="plain-list">

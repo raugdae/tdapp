@@ -210,3 +210,15 @@ textarea { resize: vertical; }
 @media (min-width: 900px) { .toasts { bottom: 1.5rem; left: auto; right: 1.5rem; align-items: flex-end; } }
 
 @media (prefers-reduced-motion: no-preference) { button, a { transition: background-color .12s, filter .12s; } }
+
+/* ---- Phase 2 */
+a.btn { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }
+.btn.small { padding: .25rem .6rem; min-height: 32px; font-size: .875rem; }
+.agenda-day { margin: .75rem 0 .25rem; font-weight: 600; text-transform: capitalize; }
+.agenda-block { display: flex; gap: .75rem; align-items: baseline; padding: .5rem .75rem; border-left: 3px solid var(--primary); background: var(--surface-2); border-radius: 6px; margin-bottom: .35rem; }
+.agenda-block .when { font-variant-numeric: tabular-nums; min-width: 6.5rem; }
+.agenda-block.done { opacity: .55; text-decoration: line-through; }
+.notif { display: flex; gap: .75rem; align-items: flex-start; }
+.notif.unread h3::before { content: '● '; color: var(--primary); }
+.notif h3 { margin: 0; font-size: 1rem; }
+.token-box { font-family: ui-monospace, monospace; word-break: break-all; padding: .5rem; background: var(--surface-2); border-radius: 6px; user-select: all; }

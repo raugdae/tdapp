@@ -4,8 +4,13 @@
   "version": "0.1.0",
   "description": "Organisation personnelle : admin, rangement, finances. React + Node (TypeScript), SQLite, MCP.",
   "type": "module",
-  "workspaces": ["apps/api", "apps/web"],
-  "engines": { "node": ">=24" },
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev:api": "npm run dev -w apps/api",
     "dev:web": "npm run dev -w apps/web",
@@ -16,5 +21,8 @@
     "user:create": "npm run user:create -w apps/api",
     "gen:key": "node apps/api/src/cli/gen-key.ts"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
 }
