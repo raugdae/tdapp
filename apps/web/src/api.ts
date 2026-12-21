@@ -1,0 +1,175 @@
+// Client API + types. fetch natif, cookies same-origin, en-tête anti-CSRF sur les écritures.
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details: unknown;
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+type Handlers = {
+  onUnauthorized: () => void;
+  reauth: () => Promise<boolean>;
+};
+const handlers: Handlers = { onUnauthorized: () => {}, reauth: async () => false };
+export function setApiHandlers(h: Partial<Handlers>): void {
+  Object.assign(handlers, h);
+}
+
+// Ces routes gèrent elles-mêmes leurs 401 (écran de connexion)
+const SELF_HANDLED = ['/api/auth/login', '/api/auth/mfa', '/api/auth/passkeys/login/', '/api/auth/me', '/api/auth/logout'];
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+
+async function request<T>(method: Method, path: string, body?: unknown, retried = false): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const init: RequestInit = { method, credentials: 'same-origin', headers };
+  if (method !== 'GET') {
+    headers['X-TDApp-CSRF'] = '1';
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body ?? {});
+  }
+  let res: Response;
+  try {
+    res = await fetch(path, init);
+  } catch {
+    throw new ApiError(0, 'network', 'Serveur injoignable. Vérifiez votre connexion.');
+  }
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = null; }
+  }
+  if (res.ok) return data as T;
+
+  const err = (data ?? {}) as { error?: string; message?: string; details?: unknown };
+  const apiErr = new ApiError(res.status, err.error ?? 'error', err.message ?? `Erreur ${res.status}`, err.details);
+
+  if (res.status === 401 && !SELF_HANDLED.some((p) => path.startsWith(p))) handlers.onUnauthorized();
+  if (res.status === 403 && apiErr.code === 'reauth_required' && !retried) {
+    if (await handlers.reauth()) return request<T>(method, path, body, true);
+  }
+  throw apiErr;
+}
+
+export const api = {
+  get: <T>(path: string) => request<T>('GET', path),
+  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
+  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
+  del: <T>(path: string) => request<T>('DELETE', path),
+};
+
+export type Params = Record<string, string | number | boolean | null | undefined>;
+export function qs(params: Params = {}): string {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue;
+    u.set(k, String(v));
+  }
+  const s = u.toString();
+  return s ? `?${s}` : '';
+}
+
+// ---------------------------------------------------------------- Types
+export interface Me {
+  authenticated: boolean;
+  next?: string;
+  user?: { id: number; username: string; displayName: string | null };
+  authMethod?: string;
+  recoveryCodesRemaining?: number;
+  settings?: { currency: string; jokersPerMonth: number };
+}
+export interface Page<T> { items: T[]; total: number }
+
+export interface Task {
+  id: number; title: string; description: string | null;
+  category: 'admin' | 'rangement' | 'finance' | 'autre';
+  status: 'todo' | 'in_progress' | 'done' | 'cancelled';
+  priority: number; due_on: string | null; remind_at: string | null; estimate_minutes: number | null;
+  project_id: number | null; parent_id: number | null; document_id: number | null;
+  position: number; recurrence: string | null; completed_at: string | null;
+}
+export interface Project {
+  id: number; title: string; kind: 'rangement' | 'admin' | 'autre'; area: string | null;
+  description: string | null; status: 'active' | 'paused' | 'done' | 'archived';
+}
+export interface Doc {
+  id: number; kind: string; title: string; issuer: string | null; received_on: string | null;
+  due_on: string | null; amount_cents: number | null; currency: string; reference: string | null;
+  status: 'inbox' | 'todo' | 'done' | 'archived'; notes: string | null;
+}
+export interface Availability {
+  id: number; label: string | null; weekday: number | null; on_date: string | null; start_time: string; end_time: string;
+}
+export interface Account {
+  id: number; code: string; name: string; type: AccountType; is_bank: number; iban: string | null;
+  currency: string; archived: number;
+}
+export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+export interface Balance extends Account { debit_cents: number; credit_cents: number; balance_cents: number }
+export interface Envelope {
+  id: number; name: string; kind: 'spending' | 'bill' | 'reserve' | 'savings'; monthly_cents: number;
+  target_cents: number | null; expense_account_id: number | null; color: string | null; position: number; archived: number;
+}
+export interface PlannedPayment {
+  id: number; title: string; envelope_id: number | null; account_id: number | null; amount_cents: number;
+  due_on: string; recurrence: string | null; document_id: number | null; status: 'planned' | 'paid' | 'cancelled';
+}
+export interface EnvelopeStatus {
+  id: number; name: string; kind: Envelope['kind']; color: string | null; monthly_cents: number;
+  target_cents: number | null; allocated_month_cents: number; spent_month_cents: number; available_cents: number;
+  upcoming_cents: number; upcoming: { id: number; title: string; amount_cents: number; due_on: string; recurrence: string | null }[];
+  funding_needed_cents: number; progress: number | null;
+}
+export interface Jokers { used: number; limit: number }
+export interface EnvelopeSummary {
+  month: string; envelopes: EnvelopeStatus[]; jokers: Jokers;
+  totals: { bank_balance_cents: number; envelopes_available_cents: number; to_assign_cents: number; funding_needed_cents: number };
+}
+export interface JournalLine {
+  id: number; entry_id: number; account_id: number; debit_cents: number; credit_cents: number;
+  envelope_id: number | null; memo: string | null; account_code: string; account_name: string; envelope_name: string | null;
+}
+export interface JournalEntry {
+  id: number; entry_date: string; description: string; reference: string | null; status: 'draft' | 'posted';
+  source: string; reverses_id: number | null; lines: JournalLine[];
+}
+export type BtxStatus = 'unmatched' | 'matched' | 'needs_receipt' | 'needs_info' | 'joker' | 'ignored';
+export interface BankTx {
+  id: number; account_id: number; booked_on: string; amount_cents: number; counterparty: string | null;
+  description: string | null; status: BtxStatus; note: string | null; joker_month: string | null; entry_id: number | null;
+}
+export interface Receipt {
+  id: number; merchant: string; purchased_on: string; total_cents: number; currency: string;
+  payment_method: string | null; bank_tx_id: number | null; document_id: number | null; notes: string | null;
+}
+export interface ReceiptItem {
+  id: number; receipt_id: number; label: string; quantity: number; total_cents: number; envelope_id: number | null; category: string | null;
+}
+export interface Question {
+  id: number; entity: string; entity_id: number; question: string; answer: string | null;
+  status: 'open' | 'answered' | 'dismissed'; created_at: string;
+}
+export interface Dashboard {
+  today: string;
+  tasks: { overdue: Task[]; upcoming: Task[]; open_count: number };
+  documents_inbox: number;
+  questions_open: Question[];
+  bank: { to_process: number; needs_receipt: number; needs_info: number };
+  payments_next_30d: PlannedPayment[];
+  jokers: Jokers;
+  finance: EnvelopeSummary['totals'];
+  envelopes_to_fund: { id: number; name: string; funding_needed_cents: number }[];
+}
+export interface SessionInfo {
+  id: number; auth_method: string; created_at: string; last_seen_at: string; ip: string | null; user_agent: string | null; current: boolean;
+}
+export interface Passkey { id: number; name: string; created_at: string; last_used_at: string | null }
+export interface AuditRow {
+  id: number; ts: string; action: string; entity: string | null; entity_id: number | null; details: unknown; ip: string | null; channel: string;
+}

@@ -1,0 +1,41 @@
+# Déploiement VPS derrière Traefik.
+# Prérequis: un réseau Docker externe partagé avec Traefik (TRAEFIK_NETWORK) et un certresolver.
+services:
+  tdapp:
+    build: .
+    image: tdapp:latest
+    container_name: tdapp
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATA_DIR: /data
+      TRUST_PROXY: "true"
+    volumes:
+      - tdapp-data:/data
+    # Durcissement du conteneur
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    networks:
+      - traefik
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.http.routers.tdapp.rule=Host(`${TDAPP_HOST:?TDAPP_HOST manquant}`)
+      - traefik.http.routers.tdapp.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.tdapp.tls=true
+      - traefik.http.routers.tdapp.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      - traefik.http.services.tdapp.loadbalancer.server.port=3000
+
+volumes:
+  tdapp-data:
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}

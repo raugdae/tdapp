@@ -1,0 +1,81 @@
+# TDApp
+
+Organisation personnelle auto-hébergée : **administratif** (factures, courrier, votations, échéances), **rangement** (projets découpés en petits modules, planifiés dans des créneaux) et **finances** (grand journal en partie double, budget par enveloppes, rapprochement bancaire avec les tickets de caisse).
+
+Conçue pour un seul utilisateur par instance, consultable sur desktop et mobile (PWA), et pilotable depuis Claude (claude.ai / Claude Desktop) via un serveur MCP intégré *(phase 4)*.
+
+## Stack
+
+| Couche | Choix | Dépendances tierces |
+|---|---|---|
+| API | Node ≥ 24, TypeScript exécuté nativement (type stripping), `node:http` | **aucune à l'exécution** |
+| Base | SQLite intégré (`node:sqlite`), mode WAL | aucune |
+| Crypto | `node:crypto` : scrypt, AES-256-GCM, HKDF, TOTP, WebAuthn | aucune |
+| Tests | `node:test` | aucune |
+| Front | React 19 + Vite, PWA | `react`, `react-dom` |
+| Déploiement | Docker multi-stage, derrière Traefik | — |
+
+```
+apps/
+  api/   src/{auth,crypto,db,finance,http,resources,seed,cli}  test/
+  web/   src/{pages,components}  public/{manifest,sw.js}
+```
+
+## Démarrage (développement)
+
+```bash
+npm install
+cp .env.example .env            # puis: npm run gen:key → coller dans MASTER_KEY
+npm run seed                    # données de démo (utilisateur « demo »)
+npm run dev:api                 # http://localhost:3000
+npm run dev:web                 # http://localhost:5173  ← ouvrir celle-ci
+```
+
+Connexion démo : `demo` / valeur de `DEMO_PASSWORD`, puis le code TOTP :
+ajoutez la clé affichée par le seed dans votre application d'authentification, ou en dev `npm run totp:now -w apps/api`.
+
+`npm run seed -- --reset` recrée la base de démo. `npm test` lance les tests de l'API, `npm run typecheck` vérifie les types.
+
+## Déploiement (VPS + Docker + Traefik)
+
+```bash
+git clone <repo> tdapp && cd tdapp
+cp .env.example .env
+# Renseigner : APP_URL=https://<sous-domaine>, TDAPP_HOST=<sous-domaine>,
+#              MASTER_KEY (docker run --rm node:26-alpine node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"),
+#              TRAEFIK_NETWORK / TRAEFIK_CERTRESOLVER selon votre Traefik
+docker compose up -d --build
+docker compose exec tdapp node src/cli/create-user.ts     # création du compte + TOTP + codes de récupération
+```
+
+Sauvegarde (à mettre dans un cron de l'hôte) :
+
+```bash
+docker compose exec tdapp node src/cli/backup.ts --keep 14   # → volume /data/backups
+```
+
+> ⚠️ Sauvegardez **`MASTER_KEY` séparément** des sauvegardes de la base : sans elle, les secrets TOTP et les pièces jointes chiffrées sont irrécupérables ; avec elle *et* la base, un tiers aurait tout.
+
+## Sécurité
+
+- **Authentification forte** : mot de passe (scrypt, 64 Mo) **+ TOTP obligatoire** (Microsoft/Google Authenticator, Aegis, 1Password…), ou **passkey** (WebAuthn, vérification biométrique exigée). 10 codes de récupération à usage unique.
+- Anti-rejeu TOTP, verrouillage après 10 échecs (15 min), limitation de débit, pas d'énumération des comptes.
+- Sessions : jeton aléatoire 256 bits stocké haché (SHA-256), cookie `__Host-` `HttpOnly` `Secure` `SameSite=Strict`, rotation à la connexion, expiration d'inactivité + absolue, révocation depuis l'interface.
+- **Ré-authentification** exigée pour les opérations sensibles (passkeys, mot de passe, codes de récupération).
+- **CSRF** : en-tête personnalisé obligatoire + contrôle `Origin` / `Sec-Fetch-Site`.
+- **CRUD** : validation stricte par schéma, liste blanche des colonnes (champs inconnus refusés → pas d'assignation de masse), requêtes préparées uniquement, intégrité référentielle SQLite, **journal d'audit** de chaque création / modification (avec diff) / suppression.
+- **Comptabilité** : écritures équilibrées obligatoires, écritures validées immuables (correction par contre-passation).
+- Chiffrement AES-256-GCM (sous-clés HKDF) des secrets TOTP et des pièces jointes ; en-têtes CSP stricts, HSTS, `frame-ancestors 'none'`.
+- Conteneur : utilisateur non-root, système de fichiers en lecture seule, `cap_drop: ALL`, `no-new-privileges`.
+- Secrets uniquement via `.env` (jamais commité).
+
+## Feuille de route
+
+- [x] **Phase 1** — socle : monorepo, auth forte, modèle de données complet, CRUD sécurisé, grand journal, enveloppes, jokers, données de démo, Docker, CI
+- [ ] **Phase 2** — pièces jointes chiffrées (photo de facture/courrier), planificateur de rangement dans les créneaux, rappels
+- [ ] **Phase 3** — import bancaire (CSV / ISO 20022 CAMT.053), rapprochement assisté débits ↔ tickets, relances de justificatifs
+- [ ] **Phase 4** — serveur MCP (OAuth 2.1) pour claude.ai / Claude Desktop : « voici une photo de facture » → document + tâche + paiement planifié ; notifications Web Push ; Raccourcis iOS
+
+## Licence
+
+MIT

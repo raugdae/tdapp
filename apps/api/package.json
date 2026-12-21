@@ -1,0 +1,20 @@
+{
+  "name": "@tdapp/api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env --watch src/server.ts",
+    "start": "node src/server.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "seed": "node --env-file-if-exists=../../.env src/cli/seed.ts",
+    "user:create": "node --env-file-if-exists=../../.env src/cli/create-user.ts",
+    "totp:now": "node --env-file-if-exists=../../.env src/cli/totp-now.ts",
+    "backup": "node --env-file-if-exists=../../.env src/cli/backup.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

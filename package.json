@@ -1,0 +1,20 @@
+{
+  "name": "tdapp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Organisation personnelle : admin, rangement, finances. React + Node (TypeScript), SQLite, MCP.",
+  "type": "module",
+  "workspaces": ["apps/api", "apps/web"],
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web",
+    "test": "npm test -w apps/api",
+    "seed": "npm run seed -w apps/api",
+    "user:create": "npm run user:create -w apps/api",
+    "gen:key": "node apps/api/src/cli/gen-key.ts"
+  },
+  "license": "MIT"
+}

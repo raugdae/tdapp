@@ -1,0 +1,115 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { DB } from './db/index.ts';
+import type { Config } from './config.ts';
+import {
+  Router, HttpError, sendJson, readJson, parseCookies, clientIp, forbidden, unauthorized, type Ctx,
+} from './http/core.ts';
+import { securityHeaders, RateLimiter } from './http/security.ts';
+import { serveStatic } from './http/static.ts';
+import { cookieName, resolveSession } from './auth/service.ts';
+import { registerAuthRoutes } from './auth/routes.ts';
+import { registerResource } from './resources/crud.ts';
+import { ALL_RESOURCES } from './resources/definitions.ts';
+import { registerFinanceRoutes } from './finance/routes.ts';
+
+export const CSRF_HEADER = 'x-tdapp-csrf';
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+export function buildRouter(): Router {
+  const r = new Router();
+  registerAuthRoutes(r);
+  registerFinanceRoutes(r);
+  for (const def of ALL_RESOURCES) registerResource(r, def);
+  return r;
+}
+
+/** Traduit les erreurs SQLite de contrainte en erreurs HTTP lisibles. */
+function mapError(e: unknown): HttpError {
+  if (e instanceof HttpError) return e;
+  const err = e as { code?: string; errcode?: number; message?: string };
+  if (err?.code === 'ERR_SQLITE_ERROR') {
+    const msg = err.message ?? '';
+    if (msg.includes('FOREIGN KEY')) return new HttpError(409, 'constraint', 'Référence invalide ou élément encore utilisé');
+    if (msg.includes('UNIQUE')) return new HttpError(409, 'duplicate', 'Cet élément existe déjà');
+    if (msg.includes('CHECK') || msg.includes('NOT NULL')) return new HttpError(400, 'constraint', 'Données incohérentes');
+  }
+  return new HttpError(500, 'internal', 'Erreur interne');
+}
+
+export function createApp(db: DB, config: Config) {
+  const router = buildRouter();
+  const globalLimiter = new RateLimiter(600, 60_000);
+  const authLimiter = new RateLimiter(config.env === 'test' ? 1000 : 10, 60_000);
+
+  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    securityHeaders(res, config.cookieSecure);
+    const url = new URL(req.url ?? '/', 'http://internal');
+    const method = req.method ?? 'GET';
+    const ip = clientIp(req, config.trustProxy);
+
+    if (url.pathname === '/healthz') {
+      res.setHeader('Content-Type', 'text/plain');
+      res.end('ok');
+      return;
+    }
+    if (!url.pathname.startsWith('/api/')) {
+      serveStatic(config.webDist, req, res, url.pathname);
+      return;
+    }
+
+    try {
+      const wait = globalLimiter.check(ip);
+      if (wait) {
+        res.setHeader('Retry-After', String(wait));
+        throw new HttpError(429, 'rate_limited', 'Trop de requêtes');
+      }
+
+      // ---- Anti-CSRF : en-tête personnalisé (force un preflight cross-origin, jamais autorisé) + contrôle d'origine
+      if (!SAFE_METHODS.has(method)) {
+        if (req.headers[CSRF_HEADER] !== '1') throw forbidden('En-tête anti-CSRF manquant');
+        const origin = req.headers.origin;
+        if (origin && origin !== config.appOrigin) throw forbidden('Origine refusée');
+        const site = req.headers['sec-fetch-site'];
+        if (site && site !== 'same-origin' && site !== 'none') throw forbidden('Requête inter-sites refusée');
+      }
+
+      const match = router.match(method, url.pathname);
+      if (match === null) throw new HttpError(404, 'not_found', 'Route inconnue');
+      if (match === 'method_not_allowed') throw new HttpError(405, 'method_not_allowed', 'Méthode non autorisée');
+      const { route, params } = match;
+
+      if (route.opts.rateLimit === 'auth') {
+        const w = authLimiter.check(`${ip}:auth`);
+        if (w) {
+          res.setHeader('Retry-After', String(w));
+          throw new HttpError(429, 'rate_limited', `Trop de tentatives, réessayez dans ${w} s`);
+        }
+      }
+
+      const cookies = parseCookies(req.headers.cookie);
+      const auth = resolveSession(db, config, cookies[cookieName(config)]);
+      const level = route.opts.auth ?? 'user';
+      if (level === 'user' && auth?.stage !== 'active') throw unauthorized();
+      if (level === 'mfa' && auth?.stage !== 'mfa_pending') throw unauthorized('Étape de connexion invalide');
+      if (route.opts.recentAuthMinutes && auth) {
+        const t = auth.reauthAt ? Date.parse(auth.reauthAt) : 0;
+        if (Date.now() - t > route.opts.recentAuthMinutes * 60_000) {
+          throw new HttpError(403, 'reauth_required', 'Confirmez votre identité pour cette opération');
+        }
+      }
+
+      let bodyPromise: Promise<unknown> | undefined;
+      const ctx: Ctx = {
+        req, res, db, config, url, method, params, ip, auth, cookies,
+        body: () => (bodyPromise ??= readJson(req)),
+      };
+      const result = await route.handler(ctx);
+      sendJson(res, res.statusCode && res.statusCode !== 200 ? res.statusCode : 200, result ?? { ok: true });
+    } catch (e) {
+      const he = mapError(e);
+      if (he.status >= 500) console.error(`[api] ${method} ${url.pathname}`, e);
+      if (!res.headersSent) sendJson(res, he.status, { error: he.code, message: he.message, details: he.details });
+      else res.end();
+    }
+  };
+}
