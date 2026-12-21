@@ -10,6 +10,7 @@ import { createUser, userCount, getUser } from '../auth/service.ts';
 import { otpauthUri, verifyTotp } from '../auth/totp.ts';
 import { checkPasswordStrength } from '../auth/password.ts';
 import { audit } from '../audit.ts';
+import { installBaseChart } from '../seed/base.ts';
 import { ask } from './prompt.ts';
 
 const config = loadConfig();
@@ -56,7 +57,9 @@ for (let attempt = 0; ; attempt++) {
   console.log('  ✗ Code invalide, réessayez.');
 }
 
+installBaseChart(db);
 audit(db, { userId: id, action: 'user_created', channel: 'cli' });
+console.log('✓ Plan comptable et enveloppes de base installés (modifiables dans Finances).');
 console.log('\n=== Codes de récupération (usage unique) ===');
 console.log('À conserver hors ligne (coffre de mots de passe, papier). Ils ne seront plus affichés.\n');
 for (const c of recoveryCodes) console.log(`  ${c}`);

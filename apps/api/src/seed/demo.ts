@@ -6,6 +6,7 @@ import type { DB } from '../db/index.ts';
 import { tx } from '../db/index.ts';
 import type { Config } from '../config.ts';
 import { createUser } from '../auth/service.ts';
+import { installBaseChart } from './base.ts';
 import { createEntry } from '../finance/ledger.ts';
 import { addDays, addMonths, monthOf } from '../util/dates.ts';
 
@@ -32,29 +33,8 @@ export async function seedDemo(db: DB, config: Config, today: string, password: 
 
   tx(db, () => {
     // ---------------------------------------------------------------- Plan comptable
-    const acc: Record<string, number> = {};
-    const accounts: [string, string, string, number, string | null][] = [
-      ['1000', 'Caisse (espèces)', 'asset', 0, null],
-      ['1020', 'Compte courant', 'asset', 1, 'CH9300762011623852957'],
-      ['1021', 'Compte épargne', 'asset', 1, null],
-      ['2000', 'Carte de crédit', 'liability', 0, null],
-      ['2900', "Capital / soldes d'ouverture", 'equity', 0, null],
-      ['3000', 'Salaire', 'income', 0, null],
-      ['3900', 'Autres revenus', 'income', 0, null],
-      ['6000', 'Logement (loyer, charges)', 'expense', 0, null],
-      ['6100', 'Alimentation', 'expense', 0, null],
-      ['6200', 'Transports', 'expense', 0, null],
-      ['6300', 'Assurances', 'expense', 0, null],
-      ['6400', 'Impôts', 'expense', 0, null],
-      ['6500', 'Télécom & redevances', 'expense', 0, null],
-      ['6600', 'Loisirs & sorties', 'expense', 0, null],
-      ['6700', 'Santé', 'expense', 0, null],
-      ['6800', 'Ménage & divers', 'expense', 0, null],
-      ['6900', 'Frais bancaires', 'expense', 0, null],
-    ];
-    for (const [code, name, type, isBank, iban] of accounts) {
-      acc[code] = ins('accounts', { code, name, type, is_bank: isBank, iban });
-    }
+    const acc = installBaseChart(db, false);
+    db.prepare("UPDATE accounts SET iban = 'CH9300762011623852957' WHERE code = '1020'").run();
 
     // ---------------------------------------------------------------- Enveloppes
     const env: Record<string, number> = {};

@@ -283,14 +283,22 @@ export const bankTransactions: ResourceDef = {
     entry_id: nref('journal_entries'),
     note: ntext(1000),
   },
-  filters: { status: enumOf(BTX_STATUS), account_id: ref('accounts', false) },
-  search: ['counterparty', 'description', 'note'],
+  filters: {
+    status: enumOf(BTX_STATUS), account_id: ref('accounts', false), import_id: nref('import_batches'),
+    payment_method: enumOf(['card', 'twint', 'transfer', 'direct_debit', 'cash', 'fee', 'other'] as const),
+  },
+  search: ['counterparty', 'description', 'note', 'reference'],
+  present: jsonParse('details', 'suggestion'),
   dateField: 'booked_on',
   sortable: ['booked_on', 'amount_cents', 'status'],
   defaultSort: '-booked_on',
   beforeWrite(_ctx, data, _mode, existing) {
     // Les jokers passent exclusivement par l'endpoint dédié (contrôle du quota mensuel)
     if (data.status === 'joker' && existing?.status !== 'joker') throw badRequest('Utilisez POST /api/bank-transactions/:id/joker');
+    // Intégrité : « rapproché » implique une écriture au journal (sinon journal ≠ banque)
+    if (data.status === 'matched' && !(data.entry_id ?? existing?.entry_id)) {
+      throw badRequest('Comptabilisez le mouvement (POST /api/bank-transactions/:id/book) pour le rapprocher');
+    }
     if (existing?.status === 'joker' && data.status && data.status !== 'joker') data.joker_month = null;
   },
 };

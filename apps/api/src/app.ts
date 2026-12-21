@@ -15,6 +15,7 @@ import { registerFileRoutes, RAW_SENT } from './files/routes.ts';
 import { registerTokenRoutes, resolveToken } from './auth/tokens.ts';
 import { registerScheduleRoutes } from './schedule/routes.ts';
 import { registerPushRoutes } from './notify/routes.ts';
+import { registerBankRoutes } from './bank/routes.ts';
 
 export const CSRF_HEADER = 'x-tdapp-csrf';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -27,6 +28,7 @@ export function buildRouter(): Router {
   registerTokenRoutes(r);
   registerScheduleRoutes(r);
   registerPushRoutes(r);
+  registerBankRoutes(r);
   for (const def of ALL_RESOURCES) registerResource(r, def);
   return r;
 }

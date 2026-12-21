@@ -70,11 +70,11 @@ async function uploadFile<T>(path: string, file: Blob, params: Params = {}, retr
   } catch {
     throw new ApiError(0, 'network', 'Serveur injoignable. Vérifiez votre connexion.');
   }
-  const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+  const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string; details?: unknown };
   if (res.ok) return data as T;
   if (res.status === 401) handlers.onUnauthorized();
   if (res.status === 403 && data.error === 'reauth_required' && !retried && (await handlers.reauth())) return uploadFile<T>(path, file, params, true);
-  throw new ApiError(res.status, data.error ?? 'error', data.message ?? `Erreur ${res.status}`);
+  throw new ApiError(res.status, data.error ?? 'error', data.message ?? `Erreur ${res.status}`, data.details);
 }
 
 export const api = {
@@ -164,6 +164,20 @@ export type BtxStatus = 'unmatched' | 'matched' | 'needs_receipt' | 'needs_info'
 export interface BankTx {
   id: number; account_id: number; booked_on: string; amount_cents: number; counterparty: string | null;
   description: string | null; status: BtxStatus; note: string | null; joker_month: string | null; entry_id: number | null;
+  value_on?: string | null; payment_method?: string | null; counterparty_iban?: string | null; reference?: string | null;
+  purchased_at?: string | null; details?: { amount_cents: number; counterparty: string | null; reference: string | null }[] | null;
+  suggestion?: { account_id: number; envelope_id: number | null; source: string; uses?: number } | null;
+}
+export interface ImportResult {
+  format: string;
+  statements: { iban: string | null; account_name: string; period_from: string | null; period_to: string | null; entries: number; inserted: number;
+    duplicates: number; history: number; balance_ok: boolean; opening: { cents: number; on: string } | null; closing: { cents: number; on: string } | null;
+    opening_entry_id: number | null }[];
+  reconcile: ReconcileResult;
+}
+export interface ReconcileResult {
+  examined: number; booked: { payments: number; receipts: number; transfers: number; cash: number; fees: number };
+  needs_receipt: number; needs_info: number; questions_created: number;
 }
 export interface Receipt {
   id: number; merchant: string; purchased_on: string; total_cents: number; currency: string;

@@ -9,3 +9,9 @@ data/
 coverage/
 .DS_Store
 *.log
+
+# Relevés bancaires réels : jamais dans le dépôt (public)
+imports/
+*camt*.xml
+*.mt940
+*.sta
