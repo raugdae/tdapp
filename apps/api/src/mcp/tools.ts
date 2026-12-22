@@ -1,0 +1,436 @@
+import type { Caller } from './dispatch.ts';
+import { callApi } from './dispatch.ts';
+import { HttpError } from '../http/core.ts';
+import { loadFile } from '../files/service.ts';
+
+/**
+ * Outils MCP exposés à Claude (claude.ai / Claude Desktop).
+ * Les descriptions sont lues par le modèle : elles portent les règles de l'utilisateur.
+ */
+
+type Json = Record<string, unknown>;
+export type ToolContent =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'resource'; resource: { uri: string; mimeType: string; blob: string } };
+
+export interface ToolDef {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Json;
+  annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean };
+  run: (c: Caller, args: Json) => Promise<unknown | { content: ToolContent[] }>;
+}
+
+/** Taille max d'une pièce jointe renvoyée à Claude (base64 ≈ +33 %). */
+export const MAX_FILE_FOR_CLAUDE = 3.5 * 1024 * 1024;
+
+// ------------------------------------------------------------------ helpers
+const str = (description: string, extra: Json = {}) => ({ type: 'string', description, ...extra });
+const int = (description: string, extra: Json = {}) => ({ type: 'integer', description, ...extra });
+const num = (description: string, extra: Json = {}) => ({ type: 'number', description, ...extra });
+const date = (description: string) => ({ type: 'string', format: 'date', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description });
+const obj = (properties: Json, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+
+function bad(msg: string): never {
+  throw new HttpError(400, 'bad_request', msg);
+}
+
+/** CHF (nombre ou texte « 12.50 » / « 12,50 ») → centimes, sans erreur d'arrondi. */
+export function toCents(v: unknown, field: string, allowNegative = false): number {
+  const s = typeof v === 'number' ? v.toFixed(2) : typeof v === 'string' ? v.trim().replace(',', '.').replace(/[’'\s]/g, '') : '';
+  if (!/^-?\d+(\.\d{1,2})?$/.test(s)) bad(`${field} : montant en CHF attendu (ex. 12.50)`);
+  const neg = s.startsWith('-');
+  const [i, f = ''] = s.replace('-', '').split('.');
+  const cents = Number(i) * 100 + Number((f + '00').slice(0, 2));
+  if (neg && !allowNegative) bad(`${field} : montant positif attendu`);
+  if (cents > 1_000_000_000) bad(`${field} : montant trop élevé`);
+  return neg ? -cents : cents;
+}
+
+const chf = (c: unknown) => (typeof c === 'number' ? Math.round(c) / 100 : c);
+
+/** Retire les champs nuls/vides et convertit les *_cents en CHF pour des réponses compactes. */
+function compact(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(compact);
+  if (v && typeof v === 'object') {
+    const out: Json = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (val === null || val === undefined || val === '') continue;
+      if (['created_at', 'updated_at', 'position', 'archived', 'locked'].includes(k)) continue;
+      if (k.endsWith('_cents')) out[`${k.slice(0, -6)}_chf`] = chf(val);
+      else out[k] = compact(val);
+    }
+    return out;
+  }
+  return v;
+}
+
+interface Envelope { id: number; name: string; kind: string; expense_account_id: number | null }
+interface Account { id: number; code: string; name: string; type: string }
+
+async function envelopes(c: Caller): Promise<Envelope[]> {
+  return (await callApi<{ items: Envelope[] }>(c, 'GET', '/api/envelopes?limit=500&archived=false')).items;
+}
+async function accounts(c: Caller): Promise<Account[]> {
+  return (await callApi<{ items: Account[] }>(c, 'GET', '/api/accounts?limit=500&archived=false')).items;
+}
+
+async function envelopeId(c: Caller, v: unknown): Promise<number | null> {
+  if (v === undefined || v === null || v === '') return null;
+  const list = await envelopes(c);
+  const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  const e = typeof v === 'number' ? list.find((x) => x.id === v) : list.find((x) => norm(x.name) === norm(String(v)));
+  if (!e) bad(`Enveloppe inconnue « ${String(v)} ». Disponibles : ${list.map((x) => x.name).join(', ')}`);
+  return e.id;
+}
+
+async function accountId(c: Caller, code: unknown): Promise<number> {
+  const list = await accounts(c);
+  const a = list.find((x) => x.code === String(code));
+  if (!a) bad(`Compte inconnu « ${String(code)} ». Utilisez list_reference_data.`);
+  return a.id;
+}
+
+function pick(args: Json, keys: string[]): Json {
+  const out: Json = {};
+  for (const k of keys) if (args[k] !== undefined) out[k] = args[k];
+  return out;
+}
+
+const DOC_KINDS = ['invoice', 'letter', 'receipt', 'vote', 'contract', 'tax', 'other'];
+
+// ------------------------------------------------------------------ outils
+export const TOOLS: ToolDef[] = [
+  {
+    name: 'get_overview',
+    title: 'Vue d’ensemble',
+    description: 'Tableau de bord TDApp : tâches en retard et à venir, documents à trier, questions ouvertes, mouvements bancaires à traiter, jokers du mois, soldes et enveloppes à alimenter. Point de départ conseillé.',
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c) => compact(await callApi(c, 'GET', '/api/dashboard')),
+  },
+  {
+    name: 'list_reference_data',
+    title: 'Comptes et enveloppes',
+    description: 'Plan comptable (codes de comptes) et enveloppes budgétaires. À consulter avant de comptabiliser une dépense ou de ventiler un ticket.',
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c) => ({
+      accounts: (await accounts(c)).map((a) => ({ code: a.code, name: a.name, type: a.type })),
+      envelopes: (await envelopes(c)).map((e) => ({ id: e.id, name: e.name, kind: e.kind })),
+    }),
+  },
+  // ------------------------------------------------ Documents
+  {
+    name: 'list_documents',
+    title: 'Lister les documents',
+    description: 'Documents (factures, courriers, tickets, votations…). Par défaut ceux « À trier » (status=inbox), typiquement des photos envoyées depuis l’iPhone qui attendent d’être lues. has_file=true signifie qu’une image/PDF est consultable avec view_document_file.',
+    inputSchema: obj({
+      status: str('inbox (à trier, défaut) | todo | done | archived | all', { enum: ['inbox', 'todo', 'done', 'archived', 'all'] }),
+      kind: str('Type', { enum: DOC_KINDS }),
+      query: str('Recherche texte (titre, émetteur, référence)'),
+      limit: int('Nombre max (défaut 30)', { minimum: 1, maximum: 200 }),
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const p = new URLSearchParams({ limit: String(a.limit ?? 30), sort: '-created_at' });
+      if ((a.status ?? 'inbox') !== 'all') p.set('status', String(a.status ?? 'inbox'));
+      if (a.kind) p.set('kind', String(a.kind));
+      if (a.query) p.set('q', String(a.query));
+      const r = await callApi<{ items: Json[]; total: number }>(c, 'GET', `/api/documents?${p}`);
+      return { total: r.total, documents: r.items.map((d) => compact({ ...d, has_file: d.file_id !== null })) };
+    },
+  },
+  {
+    name: 'view_document_file',
+    title: 'Voir la pièce jointe',
+    description: 'Renvoie l’image (ou le PDF) d’un document pour que tu la lises : émetteur, montant, échéance, référence QR (27 chiffres) ou IBAN, détail d’un ticket. Ensuite, enregistre ce que tu as lu avec save_document (et save_task / plan_payment / add_receipt selon le cas). Si un élément est illisible ou ambigu, demande à l’utilisateur plutôt que de deviner.',
+    inputSchema: obj({ document_id: int('Identifiant du document') }, ['document_id']),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const doc = await callApi<Json>(c, 'GET', `/api/documents/${Number(a.document_id)}`);
+      if (!doc.file_id) bad('Ce document n’a pas de pièce jointe');
+      const f = loadFile(c.db, c.config, Number(doc.file_id));
+      if (f.data.length > MAX_FILE_FOR_CLAUDE) bad(`Fichier trop volumineux pour être transmis (${(f.data.length / 1048576).toFixed(1)} Mo > 3,5 Mo). Demande à l’utilisateur de l’ouvrir dans TDApp ou de renvoyer une photo plus légère.`);
+      if (f.mime === 'image/heic') bad('Photo au format HEIC (non lisible) : demande à l’utilisateur de la renvoyer en JPEG (le Raccourci iPhone convertit automatiquement).');
+      const meta: ToolContent = { type: 'text', text: JSON.stringify(compact({ document: { ...doc, file_id: undefined }, file: { mime: f.mime, size: f.data.length } })) };
+      if (f.mime === 'application/pdf') {
+        return { content: [meta, { type: 'resource', resource: { uri: `tdapp://documents/${doc.id}/file`, mimeType: f.mime, blob: f.data.toString('base64') } }] };
+      }
+      return { content: [meta, { type: 'image', data: f.data.toString('base64'), mimeType: f.mime }] };
+    },
+  },
+  {
+    name: 'save_document',
+    title: 'Créer / compléter un document',
+    description: 'Crée un document (sans id) ou met à jour un document existant (avec id), p. ex. après lecture d’une photo. Montants en CHF. Passe le status à « todo » quand le document est lu mais qu’une action reste à faire, « done » quand c’est réglé. Pour une facture : renseigne due_on, amount_chf et reference (QR), puis propose plan_payment et/ou save_task.',
+    inputSchema: obj({
+      id: int('Document existant à mettre à jour'),
+      kind: str('Type', { enum: DOC_KINDS }),
+      title: str('Titre court, ex. « Facture Swisscom décembre »'),
+      issuer: str('Émetteur'),
+      received_on: date('Date de réception'),
+      due_on: date('Échéance'),
+      amount_chf: num('Montant en CHF'),
+      currency: str('Devise ISO (défaut CHF)'),
+      reference: str('Référence de paiement (QR 27 chiffres, SCOR…) ou n° de facture'),
+      status: str('inbox | todo | done | archived', { enum: ['inbox', 'todo', 'done', 'archived'] }),
+      notes: str('Notes'),
+      extracted: { type: 'object', description: 'Données brutes extraites (libre)' },
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const body = pick(a, ['kind', 'title', 'issuer', 'received_on', 'due_on', 'currency', 'reference', 'status', 'notes', 'extracted']);
+      if (a.amount_chf !== undefined) body.amount_cents = toCents(a.amount_chf, 'amount_chf');
+      if (a.id) return compact(await callApi(c, 'PATCH', `/api/documents/${Number(a.id)}`, body));
+      if (!body.kind || !body.title) bad('kind et title sont obligatoires pour créer un document');
+      return compact(await callApi(c, 'POST', '/api/documents', body));
+    },
+  },
+  // ------------------------------------------------ Tâches & agenda
+  {
+    name: 'list_tasks',
+    title: 'Lister les tâches',
+    description: 'Tâches (admin, rangement, finance). Par défaut les tâches ouvertes, triées par échéance.',
+    inputSchema: obj({
+      status: str('todo,in_progress (défaut) | done | all'),
+      category: str('admin | rangement | finance | autre', { enum: ['admin', 'rangement', 'finance', 'autre'] }),
+      due_before: date('Échéance au plus tard'),
+      query: str('Recherche texte'),
+      limit: int('Nombre max (défaut 50)', { minimum: 1, maximum: 300 }),
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const p = new URLSearchParams({ limit: String(a.limit ?? 50), sort: 'due_on' });
+      const st = String(a.status ?? 'todo,in_progress');
+      if (st !== 'all') p.set('status', st);
+      if (a.category) p.set('category', String(a.category));
+      if (a.due_before) p.set('to', String(a.due_before));
+      if (a.query) p.set('q', String(a.query));
+      const r = await callApi<{ items: Json[]; total: number }>(c, 'GET', `/api/tasks?${p}`);
+      return { total: r.total, tasks: compact(r.items) };
+    },
+  },
+  {
+    name: 'save_task',
+    title: 'Créer / modifier une tâche',
+    description: 'Crée une tâche (sans id) ou la modifie (avec id ; status=done pour la terminer). Pour un rappel, renseigne remind_at (ISO 8601 avec fuseau, ex. 2027-01-10T09:00:00+01:00) : l’utilisateur reçoit une notification. estimate_minutes permet au planificateur de placer la tâche dans ses créneaux de rangement.',
+    inputSchema: obj({
+      id: int('Tâche existante'),
+      title: str('Titre'),
+      description: str('Détails'),
+      category: str('admin | rangement | finance | autre', { enum: ['admin', 'rangement', 'finance', 'autre'] }),
+      status: str('todo | in_progress | done | cancelled', { enum: ['todo', 'in_progress', 'done', 'cancelled'] }),
+      priority: int('1 urgent … 4 bas', { minimum: 1, maximum: 4 }),
+      due_on: date('Échéance'),
+      remind_at: str('Rappel (date-heure ISO 8601 avec fuseau)'),
+      estimate_minutes: int('Durée estimée en minutes', { minimum: 1, maximum: 1440 }),
+      project_id: int('Projet (rangement)'),
+      parent_id: int('Tâche parente (sous-tâche)'),
+      document_id: int('Document lié'),
+      recurrence: str('weekly | monthly | quarterly | yearly', { enum: ['weekly', 'monthly', 'quarterly', 'yearly'] }),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const body = pick(a, ['title', 'description', 'category', 'status', 'priority', 'due_on', 'remind_at', 'estimate_minutes', 'project_id', 'parent_id', 'document_id', 'recurrence']);
+      if (a.id) return compact(await callApi(c, 'PATCH', `/api/tasks/${Number(a.id)}`, body));
+      if (!body.title) bad('title obligatoire');
+      return compact(await callApi(c, 'POST', '/api/tasks', body));
+    },
+  },
+  {
+    name: 'get_agenda',
+    title: 'Agenda de rangement',
+    description: 'Créneaux planifiés (tâches placées dans les disponibilités). Avec replan=true, recalcule d’abord la planification sur `days` jours.',
+    inputSchema: obj({ from: date('Début (défaut aujourd’hui)'), to: date('Fin'), replan: { type: 'boolean' }, days: int('Horizon de replanification', { minimum: 1, maximum: 60 }) }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      let plan: unknown;
+      if (a.replan) plan = compact(await callApi(c, 'POST', '/api/schedule/plan', a.days ? { days: a.days } : {}));
+      const p = new URLSearchParams();
+      if (a.from) p.set('from', String(a.from));
+      if (a.to) p.set('to', String(a.to));
+      return { ...(plan ? { plan } : {}), agenda: compact(await callApi(c, 'GET', `/api/schedule?${p}`)) };
+    },
+  },
+  // ------------------------------------------------ Finances
+  {
+    name: 'plan_payment',
+    title: 'Planifier un paiement',
+    description: 'Ajoute un paiement planifié (facture à payer, prime, loyer…), rattaché à une enveloppe : il entre dans le calcul des apports nécessaires et sera rapproché automatiquement quand le débit apparaîtra au relevé.',
+    inputSchema: obj({
+      title: str('Libellé'),
+      amount_chf: num('Montant CHF'),
+      due_on: date('Échéance'),
+      envelope: str('Nom de l’enveloppe (voir list_reference_data)'),
+      recurrence: str('monthly | quarterly | yearly', { enum: ['monthly', 'quarterly', 'yearly'] }),
+      document_id: int('Facture liée'),
+    }, ['title', 'amount_chf', 'due_on']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => compact(await callApi(c, 'POST', '/api/planned-payments', {
+      ...pick(a, ['title', 'due_on', 'recurrence', 'document_id']),
+      amount_cents: toCents(a.amount_chf, 'amount_chf'),
+      envelope_id: await envelopeId(c, a.envelope),
+    })),
+  },
+  {
+    name: 'get_envelopes',
+    title: 'Enveloppes du mois',
+    description: 'Budget par enveloppes pour un mois : disponible, dépensé, paiements à venir, apport nécessaire, « à répartir », jokers utilisés.',
+    inputSchema: obj({ month: str('AAAA-MM (défaut mois courant)', { pattern: '^\\d{4}-\\d{2}$' }) }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => compact(await callApi(c, 'GET', `/api/finance/envelopes${a.month ? `?${new URLSearchParams({ month: String(a.month) })}` : ''}`)),
+  },
+  {
+    name: 'list_transactions_to_process',
+    title: 'Mouvements bancaires à traiter',
+    description: 'Débits/crédits importés du relevé qui attendent un ticket (needs_receipt) ou une précision (needs_info), avec la suggestion éventuelle (compte/enveloppe déjà utilisés pour ce commerçant). Une suggestion n’est PAS une certitude : fais-la confirmer par l’utilisateur.',
+    inputSchema: obj({
+      status: str('needs_receipt,needs_info,unmatched (défaut) | joker | matched | all'),
+      query: str('Recherche (commerçant, libellé)'),
+      limit: int('Nombre max (défaut 40)', { minimum: 1, maximum: 300 }),
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const p = new URLSearchParams({ limit: String(a.limit ?? 40), sort: '-booked_on' });
+      const st = String(a.status ?? 'needs_receipt,needs_info,unmatched');
+      if (st !== 'all') p.set('status', st);
+      if (a.query) p.set('q', String(a.query));
+      const r = await callApi<{ items: Json[]; total: number }>(c, 'GET', `/api/bank-transactions?${p}`);
+      const accs = new Map((await accounts(c)).map((x) => [x.id, `${x.code} ${x.name}`]));
+      const envs = new Map((await envelopes(c)).map((x) => [x.id, x.name]));
+      return {
+        total: r.total,
+        transactions: r.items.map((t) => {
+          const s = t.suggestion as { account_id: number; envelope_id: number | null } | null;
+          return compact({
+            id: t.id, booked_on: t.booked_on, amount_cents: t.amount_cents, counterparty: t.counterparty, description: t.description,
+            purchased_at: t.purchased_at, payment_method: t.payment_method, reference: t.reference, status: t.status, note: t.note,
+            details: t.details, suggestion: s ? { account: accs.get(s.account_id), envelope: s.envelope_id ? envs.get(s.envelope_id) : null } : null,
+          });
+        }),
+      };
+    },
+  },
+  {
+    name: 'book_transaction',
+    title: 'Comptabiliser un mouvement bancaire',
+    description: 'Passe l’écriture d’un mouvement bancaire (compte de charge/produit + enveloppe) et le marque rapproché. RÈGLE : n’utilise cet outil qu’une fois la nature de la dépense CONFIRMÉE par l’utilisateur (ou évidente d’après un ticket/une facture) ; en cas de doute, pose la question au lieu de deviner. Une ventilation (splits) est possible si le montant couvre plusieurs catégories ; la somme doit égaler le mouvement.',
+    inputSchema: obj({
+      transaction_id: int('Mouvement bancaire'),
+      account_code: str('Code du compte (ex. 6100 Alimentation) — si pas de splits'),
+      envelope: str('Enveloppe — si pas de splits'),
+      memo: str('Précision donnée par l’utilisateur'),
+      splits: { type: 'array', items: obj({ account_code: str('Code du compte'), envelope: str('Enveloppe'), amount_chf: num('Montant CHF'), memo: str('Précision') }, ['account_code', 'amount_chf']) },
+      remember: { type: 'boolean', description: 'Mémoriser pour ce commerçant (défaut true)' },
+    }, ['transaction_id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const id = Number(a.transaction_id);
+      let body: Json;
+      if (Array.isArray(a.splits) && a.splits.length) {
+        body = { splits: await Promise.all((a.splits as Json[]).map(async (s) => ({
+          account_id: await accountId(c, s.account_code), envelope_id: await envelopeId(c, s.envelope),
+          amount_cents: toCents(s.amount_chf, 'amount_chf'), memo: (s.memo as string | undefined) ?? null,
+        }))) };
+      } else {
+        if (!a.account_code) bad('account_code (ou splits) obligatoire');
+        body = { account_id: await accountId(c, a.account_code), envelope_id: await envelopeId(c, a.envelope), memo: (a.memo as string | undefined) ?? null };
+      }
+      if (a.remember !== undefined) body.remember = a.remember;
+      return compact(await callApi(c, 'POST', `/api/bank-transactions/${id}/book`, body));
+    },
+  },
+  {
+    name: 'add_receipt',
+    title: 'Enregistrer un ticket de caisse',
+    description: 'Enregistre un ticket (lu sur une photo) avec ses articles ventilés par enveloppe, puis lance le rapprochement : si un débit bancaire du même montant existe, il est comptabilisé automatiquement selon la ventilation. Indique la date d’achat exacte. Si une ligne est illisible, demande à l’utilisateur.',
+    inputSchema: obj({
+      merchant: str('Commerçant'),
+      purchased_on: date('Date d’achat'),
+      total_chf: num('Total payé CHF'),
+      payment_method: str('card | cash | twint | transfer | other', { enum: ['card', 'cash', 'twint', 'transfer', 'other'] }),
+      document_id: int('Document (photo) d’origine'),
+      items: { type: 'array', description: 'Articles (ou regroupements par catégorie)', items: obj({ label: str('Article'), amount_chf: num('Montant CHF'), quantity: num('Quantité'), envelope: str('Enveloppe') }, ['label', 'amount_chf']) },
+      notes: str('Notes'),
+      allow_duplicate: { type: 'boolean', description: 'Second achat identique confirmé par l’utilisateur' },
+    }, ['merchant', 'purchased_on', 'total_chf']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const total = toCents(a.total_chf, 'total_chf');
+      // Tout est validé AVANT la première écriture : un ticket partiel serait comptabilisé sur une supposition
+      const rawItems = (a.items as Json[] | undefined) ?? [];
+      if (rawItems.length > 200) bad('200 articles maximum');
+      const items: Json[] = [];
+      for (const it of rawItems) {
+        items.push({
+          label: it.label, total_cents: toCents(it.amount_chf, 'amount_chf', true),
+          ...(it.quantity !== undefined ? { quantity: it.quantity } : {}), envelope_id: await envelopeId(c, it.envelope),
+        });
+      }
+      const sum = items.reduce((s, it) => s + Number(it.total_cents), 0);
+      if (items.length && sum !== total) {
+        bad(`La somme des articles (${(sum / 100).toFixed(2)}) ne correspond pas au total (${(total / 100).toFixed(2)}). Ajoute la ligne manquante (rabais, consigne…) ou demande à l’utilisateur.`);
+      }
+      if (!a.allow_duplicate) {
+        // Nouvel essai après une réponse perdue : ne pas créer deux fois le même ticket
+        const same = await callApi<{ items: Json[] }>(c, 'GET', `/api/receipts?${new URLSearchParams({ q: String(a.merchant ?? ''), from: String(a.purchased_on ?? ''), to: String(a.purchased_on ?? ''), limit: '50' })}`);
+        const d = same.items.find((r) => Number(r.total_cents) === total);
+        if (d) bad(`Un ticket identique existe déjà (n° ${String(d.id)}, ${String(d.merchant)}, ${String(d.purchased_on)}). S’il s’agit bien d’un second achat, confirme-le avec l’utilisateur puis renvoie avec allow_duplicate=true.`);
+      }
+      const receipt = await callApi<Json>(c, 'POST', '/api/receipts', {
+        ...pick(a, ['merchant', 'purchased_on', 'payment_method', 'document_id', 'notes']), total_cents: total,
+      });
+      try {
+        for (const it of items) await callApi(c, 'POST', '/api/receipt-items', { receipt_id: receipt.id, ...it });
+      } catch (e) {
+        await callApi(c, 'DELETE', `/api/receipts/${Number(receipt.id)}`).catch(() => undefined);
+        throw e;
+      }
+      if (a.document_id) await callApi(c, 'PATCH', `/api/documents/${Number(a.document_id)}`, { kind: 'receipt', status: 'done' });
+      await callApi(c, 'POST', '/api/bank/reconcile');
+      const after = await callApi<Json>(c, 'GET', `/api/receipts/${Number(receipt.id)}`);
+      return {
+        receipt_id: receipt.id,
+        matched_bank_transaction: after.bank_tx_id ?? null,
+        note: after.bank_tx_id
+          ? 'Débit bancaire correspondant trouvé et comptabilisé selon la ventilation.'
+          : 'Aucun débit correspondant pour l’instant (paiement pas encore au relevé, ou espèces) : il sera rapproché au prochain import.',
+      };
+    },
+  },
+  {
+    name: 'use_joker',
+    title: 'Utiliser un joker',
+    description: 'Classe une dépense imprévue en « joker » (maximum 2 par mois, contrôlé par le serveur). UNIQUEMENT si l’utilisateur le demande explicitement ; ne le propose pas pour éviter de demander une précision.',
+    inputSchema: obj({ transaction_id: int('Mouvement (débit)'), note: str('Justification courte') }, ['transaction_id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => compact(await callApi(c, 'POST', `/api/bank-transactions/${Number(a.transaction_id)}/joker`, a.note ? { note: a.note } : {})),
+  },
+  // ------------------------------------------------ Questions
+  {
+    name: 'list_open_questions',
+    title: 'Questions ouvertes',
+    description: 'Questions que TDApp pose à l’utilisateur (ticket manquant, dépense à préciser…), avec le mouvement concerné. Pose-les à l’utilisateur, puis traite chaque réponse (book_transaction, add_receipt…) et clôture avec answer_question.',
+    inputSchema: obj({ limit: int('Nombre max (défaut 30)', { minimum: 1, maximum: 200 }) }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const r = await callApi<{ items: Json[]; total: number }>(c, 'GET', `/api/questions?status=open&limit=${Number(a.limit ?? 30)}&sort=created_at`);
+      return { total: r.total, questions: compact(r.items.map((q) => ({ id: q.id, question: q.question, about: `${q.entity}#${q.entity_id}` }))) };
+    },
+  },
+  {
+    name: 'answer_question',
+    title: 'Répondre à une question',
+    description: 'Enregistre la réponse de l’utilisateur à une question (ou la classe sans suite avec dismiss=true).',
+    inputSchema: obj({ question_id: int('Question'), answer: str('Réponse de l’utilisateur'), dismiss: { type: 'boolean' } }, ['question_id']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => compact(await callApi(c, 'PATCH', `/api/questions/${Number(a.question_id)}`, {
+      ...(a.answer ? { answer: a.answer } : {}), ...(a.dismiss ? { status: 'dismissed' } : a.answer ? { status: 'answered' } : {}),
+    })),
+  },
+];
+
+export const TOOL_INDEX = new Map(TOOLS.map((t) => [t.name, t]));

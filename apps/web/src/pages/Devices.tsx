@@ -102,3 +102,31 @@ export function TokensCard() {
     </Card>
   );
 }
+
+interface OAuthClient { id: number; client_name: string; authorized_at: string; last_used_at: string | null; expires_at: string }
+
+/** Applications connectées via OAuth (connecteur MCP de Claude). */
+export function ConnectedAppsCard() {
+  const clients = useFetch<OAuthClient[]>('/api/oauth/clients');
+  const mcpUrl = `${window.location.origin}/mcp`;
+  return (
+    <Card>
+      <h2>Claude (connecteur MCP)</h2>
+      <p className="muted">
+        Dans claude.ai ou Claude Desktop : Paramètres → Connecteurs → Ajouter un connecteur personnalisé, URL :
+      </p>
+      <p className="token-box">{mcpUrl}</p>
+      <p className="muted">Claude vous redirigera ici pour autoriser l’accès. Applications actuellement autorisées :</p>
+      {clients.data && !clients.data.length && <Empty>Aucune application connectée.</Empty>}
+      <ul className="plain">
+        {clients.data?.map((c) => (
+          <li key={c.id} className="row">
+            <span className="grow">{c.client_name}{' '}
+              <span className="muted">· autorisé {fmtDateTime(c.authorized_at)} · {c.last_used_at ? `actif ${fmtDateTime(c.last_used_at)}` : 'jamais utilisé'}</span></span>
+            <button type="button" className="small danger" onClick={() => { if (confirmDo(`Déconnecter « ${c.client_name} » ? Claude devra être ré-autorisé.`)) void attempt(() => api.del(`/api/oauth/clients/${c.id}`), 'Accès révoqué').then(clients.reload); }}>Déconnecter</button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}

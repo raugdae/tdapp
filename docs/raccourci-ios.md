@@ -14,8 +14,8 @@ Nouveau raccourci, nommé « TDApp », puis ajouter les actions dans cet ordre :
 
 1. **Réglages du raccourci (ⓘ)** → activer « Afficher dans la feuille de partage », types acceptés : *Images* et *PDF*.
    Ajouter « Si aucune entrée : **Prendre une photo** » (permet aussi de le lancer depuis l'écran d'accueil).
-2. **Convertir l'image** → format **JPEG**, qualité 80 %.
-   *(Les photos iPhone sont en HEIC par défaut, illisible pour la plupart des outils ; omettre cette étape pour les PDF.)*
+2. **Redimensionner l'image** → largeur **1600** (hauteur automatique), puis **Convertir l'image** → format **JPEG**, qualité 70 %.
+   *(Les photos iPhone sont en HEIC et pèsent 3–5 Mo : illisibles pour Claude ou trop lourdes. 1600 px suffisent pour lire un ticket ; omettre ces étapes pour les PDF.)*
 3. **Choisir dans le menu** « Type de document ? » avec les options :
    `Facture`, `Courrier`, `Ticket`, `Votation`, `Autre`.
    Dans chaque branche, **Texte** avec la valeur correspondante : `invoice`, `letter`, `receipt`, `vote`, `other`.

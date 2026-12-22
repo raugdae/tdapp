@@ -1,0 +1,56 @@
+# Connecter Claude (claude.ai, Claude Desktop, iPhone) à TDApp
+
+TDApp intègre un **serveur MCP** (`https://VOTRE-SOUS-DOMAINE/mcp`) protégé par son propre **serveur OAuth 2.1**.
+Aucune clé d'API Anthropic n'est nécessaire : c'est Claude, dans votre abonnement, qui lit vos photos et appelle TDApp.
+
+## Ajouter le connecteur (une seule fois)
+
+1. TDApp doit être joignable en HTTPS depuis Internet (Claude se connecte depuis les serveurs d'Anthropic, pas depuis votre appareil).
+2. claude.ai → **Paramètres → Connecteurs → Ajouter un connecteur personnalisé**
+   - Nom : `TDApp`
+   - URL : `https://VOTRE-SOUS-DOMAINE/mcp`
+   - Laisser vides les champs « Client ID / secret » (enregistrement automatique).
+3. **Se connecter** → Claude ouvre TDApp sur la page **Autoriser** (connexion + TOTP/passkey si besoin, ré-authentification si la session date de plus de 15 min) → **Autoriser**.
+4. Le connecteur est partagé avec Claude Desktop et l'app iPhone (même compte).
+
+Révocation : TDApp → **Paramètres → Claude (connecteur MCP) → Déconnecter**.
+
+## Ce que Claude peut faire
+
+| Outil | Rôle |
+|---|---|
+| `get_overview` | tableau de bord (retards, à trier, questions, jokers, enveloppes) |
+| `list_reference_data` | plan comptable et enveloppes |
+| `list_documents`, `view_document_file`, `save_document` | lire les photos « À trier » et les compléter (émetteur, montant, échéance, référence QR) |
+| `list_tasks`, `save_task`, `get_agenda` | tâches, rappels (notification), planification du rangement |
+| `plan_payment`, `get_envelopes` | paiements planifiés, budget du mois |
+| `list_transactions_to_process`, `book_transaction`, `add_receipt` | rapprochement bancaire, tickets ventilés |
+| `use_joker` | joker (max 2/mois, contrôlé par le serveur ; uniquement sur demande explicite) |
+| `list_open_questions`, `answer_question` | questions en suspens |
+
+Claude **n'a pas** accès : à l'authentification (mots de passe, passkeys, sessions, jetons), à l'import de relevés, aux fichiers bruts autrement que par `view_document_file`, ni à la suppression d'écritures validées.
+Chaque action est journalisée avec le canal `mcp` (Paramètres → Journal d'audit).
+
+Les règles « en cas de doute, demander » et « joker uniquement sur demande » sont transmises à Claude dans les instructions du serveur et dans la description des outils.
+
+## Exemples de demandes
+
+- « J'ai envoyé 3 photos, traite-les. »
+- « Fais le point sur mes dépenses de la semaine. »
+- « Quelles factures arrivent à échéance ce mois-ci ? »
+- « Replanifie mon rangement sur les 2 prochaines semaines. »
+
+## Détails techniques
+
+- Transport *Streamable HTTP* sans état : `POST /mcp` (JSON-RPC, réponse JSON) ; `GET`/`DELETE` → 405. Versions : 2025-11-25, 2025-06-18, 2025-03-26.
+- Découverte : `/.well-known/oauth-protected-resource[/mcp]` (RFC 9728) et `/.well-known/oauth-authorization-server` (RFC 8414).
+- Enregistrement dynamique (RFC 7591), clients publics, PKCE S256 obligatoire, paramètre `resource` (RFC 8707) lié au jeton, `iss` dans la réponse (RFC 9207).
+- URI de retour admises : `https://claude.ai/api/mcp/auth_callback`, `https://claude.com/api/mcp/auth_callback`, boucle locale `http://localhost:*` / `127.0.0.1` (Claude Code), plus `MCP_REDIRECT_URIS`.
+- Jetons opaques hachés en base : accès 60 min, rafraîchissement 30 jours avec rotation ; réutilisation d'un ancien jeton ou rejeu d'un code ⇒ révocation de toute l'autorisation.
+- Photos transmises à Claude : JPEG/PNG/WebP/PDF ≤ 3,5 Mo. Le Raccourci iPhone réduit les photos (voir [raccourci-ios.md](raccourci-ios.md)).
+
+## Tester sans Claude
+
+```bash
+npx @modelcontextprotocol/inspector   # URL : https://VOTRE-SOUS-DOMAINE/mcp, transport Streamable HTTP
+```

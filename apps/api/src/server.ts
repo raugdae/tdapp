@@ -5,6 +5,7 @@ import { createApp } from './app.ts';
 import { purgeExpiredSessions, userCount } from './auth/service.ts';
 import { generateReminders, pushPending } from './notify/reminders.ts';
 import { purgeOrphanFiles } from './files/service.ts';
+import { purgeOAuth } from './oauth/service.ts';
 
 const config = loadConfig();
 const db = openDatabase(config.dbPath);
@@ -18,6 +19,7 @@ server.keepAliveTimeout = 5_000;
 const purge = setInterval(() => {
   purgeExpiredSessions(db);
   purgeOrphanFiles(db, config);
+  purgeOAuth(db);
 }, 15 * 60_000);
 purge.unref();
 

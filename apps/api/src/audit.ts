@@ -1,4 +1,8 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { DB } from './db/index.ts';
+
+/** Canal courant (ex. 'mcp' quand Claude agit via le connecteur) : propagé sans modifier chaque appel d'audit. */
+export const auditChannel = new AsyncLocalStorage<AuditEvent['channel']>();
 
 export interface AuditEvent {
   userId?: number | null;
@@ -32,6 +36,6 @@ export function audit(db: DB, e: AuditEvent): void {
     e.entityId === undefined || e.entityId === null ? null : Number(e.entityId),
     e.details === undefined ? null : JSON.stringify(redact(e.details)),
     e.ip ?? null,
-    e.channel ?? 'web',
+    e.channel ?? auditChannel.getStore() ?? 'web',
   );
 }

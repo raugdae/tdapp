@@ -37,6 +37,15 @@ export interface Config {
   webDist: string;
   tz: string;
   vapid: { publicKey: string; privateKey: string; subject: string } | null;
+  mcp: {
+    enabled: boolean;
+    /** URL canonique du serveur MCP (audience des jetons) */
+    resource: string;
+    /** URI de retour OAuth autorisées (exactes) ; les boucles locales http://localhost|127.0.0.1:<port>/… sont toujours admises */
+    redirectUris: string[];
+    accessTtlSec: number;
+    refreshTtlDays: number;
+  };
 }
 
 let cached: Config | undefined;
@@ -83,6 +92,17 @@ export function loadConfig(): Config {
       ? { publicKey: process.env.VAPID_PUBLIC_KEY, privateKey: process.env.VAPID_PRIVATE_KEY, subject: process.env.VAPID_SUBJECT || `mailto:admin@${appUrl.hostname}` }
       : null,
     webDist: path.resolve(process.env.WEB_DIST ?? path.join(import.meta.dirname, '../../web/dist')),
+    mcp: {
+      enabled: process.env.MCP_ENABLED !== 'false',
+      resource: `${appUrl.origin}/mcp`,
+      redirectUris: [
+        'https://claude.ai/api/mcp/auth_callback',
+        'https://claude.com/api/mcp/auth_callback',
+        ...(process.env.MCP_REDIRECT_URIS ?? '').split(',').map((x) => x.trim()).filter(Boolean),
+      ],
+      accessTtlSec: int('MCP_ACCESS_TTL_MIN', 60) * 60,
+      refreshTtlDays: int('MCP_REFRESH_TTL_DAYS', 30),
+    },
   };
   return cached;
 }

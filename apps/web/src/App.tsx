@@ -13,6 +13,7 @@ import { FinancePage } from './pages/finance/Finance';
 import { QuestionsPage } from './pages/Questions';
 import { SettingsPage } from './pages/Settings';
 import { NotificationsPage } from './pages/Notifications';
+import { AuthorizePage } from './pages/Authorize';
 
 const NAV = [
   { to: '/', label: 'Tableau de bord', short: 'Accueil', icon: '🏠', exact: true },
@@ -92,7 +93,9 @@ function Shell() {
 
 export function App() {
   const { status } = useAuth();
+  const path = usePath();
   if (status === 'loading') return <div className="center-screen"><Loading /></div>;
   if (status === 'out') return <LoginPage />;
+  if (path === '/autoriser') return <AuthorizePage />;
   return <Shell />;
 }

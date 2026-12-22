@@ -1,3 +1,4 @@
+import { revokeAllForUser } from '../oauth/service.ts';
 import type { Router, Ctx } from '../http/core.ts';
 import { HttpError, badRequest, unauthorized, notFound, setCookie } from '../http/core.ts';
 import { nowIso, tx } from '../db/index.ts';
@@ -162,6 +163,8 @@ export function registerAuthRoutes(r: Router): void {
       ctx.db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(hash, nowIso(), ctx.auth!.userId);
       // Révoque toutes les autres sessions
       ctx.db.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').run(ctx.auth!.userId, ctx.auth!.sessionId);
+      // … et les accès accordés aux applications (connecteur Claude) : à ré-autoriser
+      revokeAllForUser(ctx.db, ctx.auth!.userId);
     });
     audit(ctx.db, { userId: ctx.auth!.userId, action: 'password_changed', ip: ctx.ip });
     return { ok: true };

@@ -2,7 +2,7 @@
 
 Organisation personnelle auto-hébergée : **administratif** (factures, courrier, votations, échéances), **rangement** (projets découpés en petits modules, planifiés dans des créneaux) et **finances** (grand journal en partie double, budget par enveloppes, rapprochement bancaire avec les tickets de caisse).
 
-Conçue pour un seul utilisateur par instance, consultable sur desktop et mobile (PWA), et pilotable depuis Claude (claude.ai / Claude Desktop) via un serveur MCP intégré *(phase 4)*.
+Conçue pour un seul utilisateur par instance, consultable sur desktop et mobile (PWA), et pilotable depuis Claude (claude.ai / Claude Desktop) via un serveur MCP intégré ([mode d'emploi](docs/claude-mcp.md)).
 
 ## Stack
 
@@ -79,7 +79,7 @@ docker compose exec tdapp node src/cli/backup.ts --keep 14   # → volume /data/
 - [x] **Phase 1** — socle : monorepo, auth forte, modèle de données complet, CRUD sécurisé, grand journal, enveloppes, jokers, données de démo, Docker, CI
 - [x] **Phase 2** — pièces jointes chiffrées (photo de facture/courrier), [Raccourci iPhone](docs/raccourci-ios.md) avec jeton à portée limitée, planificateur de rangement dans les créneaux (découpage en modules), rappels et notifications Web Push
 - [x] **Phase 3** — import ISO 20022 camt.053 (testé sur l'export Raiffeisen : 2980 mouvements en ~0,1 s), contrôle des soldes, dédoublonnage, historique, rapprochement automatique *des seules certitudes* (référence QR, paiement planifié, ticket au montant exact, retraits, frais, virements internes), sinon ticket réclamé ou question + suggestions apprises
-- [ ] **Phase 4** — serveur MCP (OAuth 2.1) pour claude.ai / Claude Desktop : lecture des documents « À trier » → émetteur, montant, échéance, tâche + paiement planifié
+- [x] **Phase 4** — [connecteur Claude](docs/claude-mcp.md) : serveur MCP + serveur OAuth 2.1 intégrés (DCR, PKCE, audience, rotation des jetons), 16 outils (lecture des photos « À trier » → document, tâche avec rappel, paiement planifié ; tickets ventilés et rapprochement ; questions ; jokers), page de consentement, révocation, audit canal `mcp`
 
 ## Licence
 

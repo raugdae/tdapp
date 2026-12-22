@@ -16,6 +16,9 @@ import { registerTokenRoutes, resolveToken } from './auth/tokens.ts';
 import { registerScheduleRoutes } from './schedule/routes.ts';
 import { registerPushRoutes } from './notify/routes.ts';
 import { registerBankRoutes } from './bank/routes.ts';
+import { registerOAuthRoutes } from './oauth/routes.ts';
+import { handleOAuth } from './oauth/http.ts';
+import { handleMcp } from './mcp/server.ts';
 
 export const CSRF_HEADER = 'x-tdapp-csrf';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -29,6 +32,7 @@ export function buildRouter(): Router {
   registerScheduleRoutes(r);
   registerPushRoutes(r);
   registerBankRoutes(r);
+  registerOAuthRoutes(r);
   for (const def of ALL_RESOURCES) registerResource(r, def);
   return r;
 }
@@ -51,6 +55,8 @@ export function createApp(db: DB, config: Config) {
   const globalLimiter = new RateLimiter(600, 60_000);
   const authLimiter = new RateLimiter(config.env === 'test' ? 1000 : 10, 60_000);
   const uploadLimiter = new RateLimiter(30, 60_000);
+  const oauthLimiter = new RateLimiter(config.env === 'test' ? 1000 : 60, 60_000);
+  const mcpLimiter = new RateLimiter(config.env === 'test' ? 1000 : 240, 60_000);
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     securityHeaders(res, config.cookieSecure);
@@ -63,6 +69,14 @@ export function createApp(db: DB, config: Config) {
       res.end('ok');
       return;
     }
+    // Connecteur MCP (claude.ai / Claude Desktop) : OAuth 2.1 + JSON-RPC, authentification par jeton porteur
+    if (url.pathname === '/mcp') {
+      if (globalLimiter.check(ip)) { res.statusCode = 429; res.end(); return; }
+      await handleMcp(req, res, db, config, router, ip, (k) => mcpLimiter.check(k));
+      return;
+    }
+    if (await handleOAuth(req, res, url, db, config, ip, (k) => oauthLimiter.check(k))) return;
+
     if (!url.pathname.startsWith('/api/')) {
       serveStatic(config.webDist, req, res, url.pathname);
       return;
