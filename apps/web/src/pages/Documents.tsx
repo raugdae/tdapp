@@ -1,6 +1,6 @@
-import { useRef, useState, type ChangeEvent } from 'react';
-import { api, type Doc } from '../api';
-import { attempt, useList } from '../hooks';
+import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { api, ApiError, type Doc } from '../api';
+import { attempt, errMsg, toast, useList } from '../hooks';
 import { useAuth } from '../auth';
 import { Badge, Card, Empty, ErrorBox, Loading, Money, PageHeader, type Tone } from '../components/ui';
 import { FormModal, opts, type FieldDef } from '../components/Form';
@@ -23,17 +23,58 @@ export function DocumentsPage() {
   const list = useList<Doc>('documents', { kind, status, q: q.trim(), sort: '-created_at' });
   const [busy, setBusy] = useState(false);
   const newFile = useRef<HTMLInputElement>(null);
+  const newKind = useRef('other');
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [report, setReport] = useState<{ added: number; duplicates: string[]; failed: string[] } | null>(null);
+  const [dragging, setDragging] = useState(false);
   const attachFile = useRef<HTMLInputElement>(null);
   const attachTarget = useRef<Doc | null>(null);
 
-  const onNewFile = async (e: ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    if (!f) return;
+  /** Dépôt d'un ou plusieurs fichiers dans « À trier », un par un (doublons ignorés côté serveur). */
+  const uploadMany = async (files: File[], docKind: string) => {
+    const ok = files.filter((f) => /^(image\/|application\/pdf)/.test(f.type) || /\.(pdf|jpe?g|png|webp|heic)$/i.test(f.name));
+    const skipped = files.filter((f) => !ok.includes(f)).map((f) => `${f.name} (format non pris en charge)`);
+    if (!ok.length) { if (skipped.length) toast(skipped.join(', '), 'error'); return; }
     setBusy(true);
-    await attempt(() => api.upload('/api/inbox', f, { kind: kind || 'other' }), 'Document ajouté à la boîte de réception');
+    setReport(null);
+    const r = { added: 0, duplicates: [] as string[], failed: [...skipped] };
+    for (let i = 0; i < ok.length; i++) {
+      setProgress({ done: i, total: ok.length });
+      const f = ok[i]!;
+      for (let attemptNo = 0; ; attemptNo++) {
+        try {
+          const res = await api.upload<{ duplicate?: boolean }>('/api/inbox', f, { kind: docKind });
+          if (res.duplicate) r.duplicates.push(f.name); else r.added++;
+          break;
+        } catch (err) {
+          // Limite de débit : on patiente puis on reprend
+          if (err instanceof ApiError && err.status === 429 && attemptNo < 6) { await new Promise((w) => setTimeout(w, 10_000)); continue; }
+          r.failed.push(`${f.name} : ${errMsg(err)}`);
+          break;
+        }
+      }
+    }
+    setProgress(null);
     setBusy(false);
+    if (ok.length === 1 && !r.failed.length && !r.duplicates.length) toast('Document ajouté à la boîte de réception');
+    else setReport(r);
     list.reload();
+  };
+
+  const pick = (docKind: string) => {
+    newKind.current = docKind;
+    newFile.current?.click();
+  };
+  const onNewFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length) await uploadMany(files, newKind.current);
+  };
+  const onDrop = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    if (files.length && !busy) await uploadMany(files, kind || (files.every((f) => /pdf/i.test(f.type)) ? 'invoice' : 'other'));
   };
   const onAttach = async (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -68,16 +109,40 @@ export function DocumentsPage() {
   };
 
   return (
-    <div className="page">
+    <div
+      className={`page${dragging ? ' dropping' : ''}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+      onDrop={(e) => void onDrop(e)}
+    >
       <PageHeader title="Documents">
-        <button type="button" className="primary" disabled={busy} onClick={() => newFile.current?.click()}>
-          {busy ? 'Envoi…' : '📷 Photo / PDF'}
+        <button type="button" className="primary" disabled={busy} onClick={() => pick(kind || 'other')}>
+          {progress ? `Envoi ${progress.done + 1}/${progress.total}…` : busy ? 'Envoi…' : '📷 Photo / PDF'}
         </button>
+        <button type="button" disabled={busy} onClick={() => pick('invoice')}>🧾 Factures (plusieurs)</button>
         <button type="button" onClick={() => setEditing('new')}>＋ Saisie manuelle</button>
-        <input ref={newFile} type="file" accept="image/*,application/pdf" hidden onChange={(e) => void onNewFile(e)} />
+        <input ref={newFile} type="file" accept="image/*,application/pdf" multiple hidden onChange={(e) => void onNewFile(e)} />
         <input ref={attachFile} type="file" accept="image/*,application/pdf" hidden onChange={(e) => void onAttach(e)} />
       </PageHeader>
-      <p className="muted">Les photos arrivent dans « À trier ». Claude (via MCP) les lira pour remplir émetteur, montant et échéance.</p>
+      <p className="muted">
+        Les photos et PDF arrivent dans « À trier » (plusieurs à la fois, ou glissez-déposez-les ici). Claude (via MCP) les lira pour
+        remplir émetteur, montant et échéance : demandez-lui « traite mes documents à trier ».
+      </p>
+      {report && (
+        <Card>
+          <div className="row">
+            <strong className="grow">
+              {report.added} document(s) ajouté(s) à « À trier »
+              {report.duplicates.length > 0 && ` · ${report.duplicates.length} déjà présent(s)`}
+              {report.failed.length > 0 && ` · ${report.failed.length} échec(s)`}
+            </strong>
+            <button type="button" className="small" onClick={() => setReport(null)}>Fermer</button>
+          </div>
+          {report.added > 0 && <p className="muted">Dans Claude : « Traite mes documents à trier dans TDApp ».</p>}
+          {report.duplicates.length > 0 && <p className="muted small-text">Déjà importés : {report.duplicates.join(', ')}</p>}
+          {report.failed.length > 0 && <ul className="error-box">{report.failed.map((f) => <li key={f}>{f}</li>)}</ul>}
+        </Card>
+      )}
       <div className="filters">
         <div className="field"><label htmlFor="d-kind">Type</label>
           <select id="d-kind" value={kind} onChange={(e) => setKind(e.target.value)}>

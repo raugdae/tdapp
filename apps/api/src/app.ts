@@ -54,7 +54,8 @@ export function createApp(db: DB, config: Config) {
   const router = buildRouter();
   const globalLimiter = new RateLimiter(600, 60_000);
   const authLimiter = new RateLimiter(config.env === 'test' ? 1000 : 10, 60_000);
-  const uploadLimiter = new RateLimiter(30, 60_000);
+  // Import de plusieurs factures d'un coup : 120 fichiers/min
+  const uploadLimiter = new RateLimiter(120, 60_000);
   const oauthLimiter = new RateLimiter(config.env === 'test' ? 1000 : 60, 60_000);
   const mcpLimiter = new RateLimiter(config.env === 'test' ? 1000 : 240, 60_000);
 

@@ -64,7 +64,7 @@ describe('Jeton « upload » (Raccourci iOS)', () => {
   });
 
   test('le jeton permet le dépôt (sans cookie ni en-tête CSRF)…', async () => {
-    const r = await upload('/api/inbox?kind=receipt', JPEG, { authorization: `Bearer ${token}` });
+    const r = await upload('/api/inbox?kind=receipt', Buffer.concat([JPEG, Buffer.from('raccourci')]), { authorization: `Bearer ${token}` });
     assert.equal(r.status, 201);
     const a = srv.db.prepare("SELECT channel FROM audit_log WHERE action = 'upload' ORDER BY id DESC LIMIT 1").get() as { channel: string };
     assert.equal(a.channel, 'shortcut');
@@ -189,5 +189,29 @@ describe('Rappels & Web Push', () => {
     assert.ok(!isAllowedEndpoint('https://web.push.apple.com.evil.example/x'));
     const r = await c.post('/api/push/subscribe', { endpoint: 'https://localhost:3000/x', keys: { p256dh: 'a', auth: 'b' } });
     assert.equal(r.status, 400);
+  });
+});
+
+describe('Import de plusieurs factures', () => {
+  const pdf = (n: number) => Buffer.from(`%PDF-1.4\n% facture fictive ${n}\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n`);
+  const send = async (body: Buffer, filename: string) => {
+    const res = await fetch(`${srv.base}/api/inbox?kind=invoice&filename=${encodeURIComponent(filename)}`, {
+      method: 'POST', body, headers: { cookie: c.cookie, origin: ORIGIN, 'x-tdapp-csrf': '1', 'content-type': 'application/pdf' },
+    });
+    return { status: res.status, json: (await res.json()) as any };
+  };
+
+  test('titre tiré du nom de fichier, doublons ignorés', async () => {
+    const a = await send(pdf(1), 'Facture_Swisscom_2026-12.pdf');
+    assert.equal(a.status, 201);
+    assert.equal(a.json.title, 'Facture Swisscom 2026-12');
+    const b = await send(pdf(2), 'Assurance  menage.PDF');
+    assert.equal(b.json.title, 'Assurance menage');
+    const again = await send(pdf(1), 'copie.pdf');
+    assert.equal(again.status, 200);
+    assert.equal(again.json.duplicate, true);
+    assert.equal(again.json.id, a.json.id);
+    const n = srv.db.prepare("SELECT COUNT(*) n FROM documents WHERE title LIKE 'Facture Swisscom%'").get() as { n: number };
+    assert.equal(n.n, 1);
   });
 });

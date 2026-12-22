@@ -7,6 +7,7 @@ import { documents, receipts } from '../resources/definitions.ts';
 import { coerceField } from '../resources/validate.ts';
 import { readRaw, storeFile, loadFile } from './service.ts';
 import { todayLocal } from '../util/dates.ts';
+import { sha256Hex } from '../crypto/secretbox.ts';
 
 const KINDS = ['invoice', 'letter', 'receipt', 'vote', 'contract', 'tax', 'other'] as const;
 
@@ -25,9 +26,16 @@ export function registerFileRoutes(r: Router): void {
     const q = ctx.url.searchParams;
     const kind = q.get('kind') ?? 'other';
     if (!(KINDS as readonly string[]).includes(kind)) throw badRequest(`kind parmi : ${KINDS.join(', ')}`);
-    const titleRaw = q.get('title')?.trim();
+    // Titre : explicite, sinon nom du fichier (« Facture_Swisscom_2026-12.pdf » → « Facture Swisscom 2026-12 »)
+    const fromName = fileName(ctx)?.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    const titleRaw = q.get('title')?.trim() || fromName;
     const title = titleRaw ? String(coerceField('title', { type: 'string', max: 200 }, titleRaw)) : `Document reçu le ${todayLocal()}`;
     const data = await readRaw(ctx.req);
+    // Même fichier déjà déposé (import d'un dossier entier une 2e fois) : pas de doublon
+    const same = ctx.db.prepare(
+      'SELECT d.id, d.title, d.status FROM documents d JOIN files f ON f.id = d.file_id WHERE f.sha256 = ? ORDER BY d.id LIMIT 1',
+    ).get(sha256Hex(data)) as { id: number; title: string; status: string } | undefined;
+    if (same) return { ...same, duplicate: true };
     const doc = tx(ctx.db, () => {
       const f = storeFile(ctx.db, ctx.config, data, fileName(ctx));
       const res = ctx.db

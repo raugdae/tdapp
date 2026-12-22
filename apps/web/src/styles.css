@@ -242,3 +242,6 @@ label.inline { display: inline-flex; gap: .4rem; align-items: center; }
 .donut-legend .swatch { width: 12px; height: 12px; }
 .donut-legend .num { font-variant-numeric: tabular-nums; text-align: right; }
 .donut-legend .share { font-size: .85rem; }
+
+/* ---- Glisser-déposer de documents */
+.page.dropping { outline: 2px dashed var(--primary); outline-offset: 6px; border-radius: var(--radius); }
