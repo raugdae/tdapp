@@ -49,6 +49,12 @@ docker compose up -d --build
 docker compose exec tdapp node src/cli/create-user.ts     # création du compte + TOTP + codes de récupération
 ```
 
+Authenticator perdu ou code refusé : depuis le serveur uniquement (aucune route web), diagnostic de la `MASTER_KEY` puis nouveau secret TOTP et, au choix, nouveaux codes de récupération :
+
+```bash
+docker compose exec tdapp node src/cli/reset-totp.ts
+```
+
 Sauvegarde (à mettre dans un cron de l'hôte) :
 
 ```bash

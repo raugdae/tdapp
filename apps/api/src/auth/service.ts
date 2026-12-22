@@ -43,6 +43,28 @@ export function totpSecretOf(cfg: Config, u: UserRow): string | null {
   return u.totp_secret_enc ? openString(cfg.masterKey, 'totp', u.totp_secret_enc, `user:${u.id}`) : null;
 }
 
+/** Le secret TOTP enregistré se déchiffre-t-il avec la MASTER_KEY actuelle ? */
+export function totpSecretReadable(cfg: Config, u: UserRow): boolean {
+  try {
+    return totpSecretOf(cfg, u) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remplace le secret TOTP (commande serveur uniquement, après confirmation d'un code du nouveau secret).
+ * Lève le verrouillage et ferme toutes les sessions web : reconnexion obligatoire partout.
+ */
+export function resetTotp(db: DB, cfg: Config, userId: number, secretB32: string, confirmedStep: number): void {
+  tx(db, () => {
+    db.prepare(
+      'UPDATE users SET totp_secret_enc = ?, totp_last_step = ?, failed_logins = 0, locked_until = NULL, updated_at = ? WHERE id = ?',
+    ).run(sealString(cfg.masterKey, 'totp', secretB32, `user:${userId}`), confirmedStep, nowIso(), userId);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  });
+}
+
 export function generateRecoveryCodes(): string[] {
   return Array.from({ length: 10 }, () => {
     const s = base32Encode(crypto.randomBytes(7)).toLowerCase().slice(0, 10);

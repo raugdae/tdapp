@@ -10,6 +10,7 @@
     "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
     "seed": "node --env-file-if-exists=../../.env src/cli/seed.ts",
     "user:create": "node --env-file-if-exists=../../.env src/cli/create-user.ts",
+    "user:reset-totp": "node --env-file-if-exists=../../.env src/cli/reset-totp.ts",
     "totp:now": "node --env-file-if-exists=../../.env src/cli/totp-now.ts",
     "backup": "node --env-file-if-exists=../../.env src/cli/backup.ts"
   },
