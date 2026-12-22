@@ -22,6 +22,8 @@ export interface EnvelopeStatus {
  * Vue « enveloppes » pour un mois :
  * - disponible = apports cumulés jusqu'au mois − dépenses cumulées jusqu'à la fin du mois
  * - à venir   = paiements planifiés (non payés) échéant d'ici la fin du mois suivant
+ * - épargne/réserve : les versements comptabilisés sur un compte d'actif avec l'enveloppe (ex. épargne par arrondi)
+ *   comptent comme des apports
  * - apport nécessaire = max(0, à venir − disponible) ; pour les enveloppes 'spending' : max(0, mensuel − apporté ce mois)
  */
 export function envelopeSummary(db: DB, month: string, jokerLimit: number) {
@@ -36,6 +38,12 @@ export function envelopeSummary(db: DB, month: string, jokerLimit: number) {
      JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
      WHERE l.envelope_id = ? AND e.status = 'posted' AND a.type = 'expense' AND e.entry_date >= ? AND e.entry_date <= ?`,
   );
+  // Versements vers l'épargne étiquetés avec l'enveloppe (ligne au débit d'un compte d'actif)
+  const contributed = db.prepare(
+    `SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM journal_lines l
+     JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
+     WHERE l.envelope_id = ? AND e.status = 'posted' AND a.type = 'asset' AND e.entry_date >= ? AND e.entry_date <= ?`,
+  );
   const upcomingQ = db.prepare(
     `SELECT id, title, amount_cents, due_on, recurrence FROM planned_payments
      WHERE envelope_id = ? AND status = 'planned' AND due_on <= ? ORDER BY due_on`,
@@ -43,8 +51,11 @@ export function envelopeSummary(db: DB, month: string, jokerLimit: number) {
 
   const list: EnvelopeStatus[] = envs.map((e) => {
     const id = Number(e.id);
-    const allocatedTotal = Number((allocCum.get(id, month) as { v: number }).v);
-    const allocatedMonth = Number((allocMonth.get(id, month) as { v: number }).v);
+    const saves = e.kind === 'savings' || e.kind === 'reserve';
+    const contribTotal = saves ? Number((contributed.get(id, '0000-01-01', last) as { v: number }).v) : 0;
+    const contribMonth = saves ? Number((contributed.get(id, first, last) as { v: number }).v) : 0;
+    const allocatedTotal = Number((allocCum.get(id, month) as { v: number }).v) + contribTotal;
+    const allocatedMonth = Number((allocMonth.get(id, month) as { v: number }).v) + contribMonth;
     const spentTotal = Number((spent.get(id, '0000-01-01', last) as { v: number }).v);
     const spentMonth = Number((spent.get(id, first, last) as { v: number }).v);
     const available = allocatedTotal - spentTotal;

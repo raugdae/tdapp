@@ -4,6 +4,7 @@ import { badRequest, conflict, notFound } from '../http/core.ts';
 import { createEntry } from '../finance/ledger.ts';
 import { addDays, nextOccurrence } from '../util/dates.ts';
 import { normalizeCounterparty } from './camt.ts';
+import { isRoundupCredit, linkRoundups, roundupEnvelope, type RoundupResult } from './roundup.ts';
 
 /**
  * Rapprochement débits/crédits bancaires ↔ factures, paiements planifiés, tickets.
@@ -16,6 +17,7 @@ interface BankTx {
   id: number; account_id: number; booked_on: string; amount_cents: number; counterparty: string | null;
   counterparty_iban: string | null; reference: string | null; payment_method: string | null; purchased_at: string | null;
   status: string; entry_id: number | null; description: string | null;
+  roundup_of: number | null; roundup_cents: number | null;
 }
 
 export interface Split { account_id: number; envelope_id?: number | null; amount_cents: number; memo?: string | null }
@@ -49,11 +51,19 @@ export function bookTransaction(db: DB, txId: number, splits: Split[], descripti
     const t = db.prepare('SELECT * FROM bank_transactions WHERE id = ?').get(txId) as BankTx | undefined;
     if (!t) throw notFound('Mouvement introuvable');
     if (t.entry_id) throw conflict('Mouvement déjà comptabilisé');
-    const total = splits.reduce((s, x) => s + x.amount_cents, 0);
-    if (!splits.length || splits.some((s) => s.amount_cents <= 0) || total !== Math.abs(t.amount_cents)) {
-      throw badRequest(`La ventilation (${chf(total)}) doit égaler le montant du mouvement (${chf(t.amount_cents)})`);
-    }
+    if (t.roundup_of) throw conflict(`Ligne d’épargne par arrondi : elle est comptabilisée avec l’achat #${t.roundup_of}`);
     const debit = t.amount_cents < 0;
+    // Épargne par arrondi : la dépense est le montant NET, l'arrondi part sur le compte épargne
+    const roundup = debit && t.roundup_cents
+      ? db.prepare('SELECT id, account_id, amount_cents FROM bank_transactions WHERE roundup_of = ?').get(txId) as { id: number; account_id: number; amount_cents: number } | undefined
+      : undefined;
+    const expected = Math.abs(t.amount_cents) - (roundup?.amount_cents ?? 0);
+    const total = splits.reduce((s, x) => s + x.amount_cents, 0);
+    if (!splits.length || splits.some((s) => s.amount_cents <= 0) || total !== expected) {
+      throw badRequest(roundup
+        ? `La ventilation (${chf(total)}) doit égaler le montant net de l’achat (${chf(expected)} = débit ${chf(t.amount_cents)} − arrondi épargné ${chf(roundup.amount_cents)})`
+        : `La ventilation (${chf(total)}) doit égaler le montant du mouvement (${chf(t.amount_cents)})`);
+    }
     const lines = [
       ...splits.map((s) => ({
         account_id: s.account_id,
@@ -61,6 +71,7 @@ export function bookTransaction(db: DB, txId: number, splits: Split[], descripti
         envelope_id: s.envelope_id ?? null,
         memo: s.memo ?? null,
       })),
+      ...(roundup ? [{ account_id: roundup.account_id, debit_cents: roundup.amount_cents, envelope_id: roundupEnvelope(db), memo: 'Épargne par arrondi' }] : []),
       { account_id: t.account_id, [debit ? 'credit_cents' : 'debit_cents']: Math.abs(t.amount_cents) },
     ];
     const e = createEntry(db, {
@@ -72,6 +83,13 @@ export function bookTransaction(db: DB, txId: number, splits: Split[], descripti
       .run(entryId, txId);
     db.prepare(`UPDATE questions SET status = 'answered', answer = COALESCE(answer, ?), answered_at = ? WHERE entity = 'bank_transaction' AND entity_id = ? AND status = 'open'`)
       .run(`Comptabilisé (écriture #${entryId})`, nowIso(), txId);
+    if (roundup) {
+      // La ligne d'arrondi est la contrepartie du virement vers l'épargne : rapprochée avec la même écriture
+      db.prepare("UPDATE bank_transactions SET entry_id = ?, status = 'matched', note = ? WHERE id = ?")
+        .run(entryId, `Arrondi de l’achat #${txId} (écriture #${entryId})`, roundup.id);
+      db.prepare(`UPDATE questions SET status = 'answered', answer = COALESCE(answer, ?), answered_at = ? WHERE entity = 'bank_transaction' AND entity_id = ? AND status = 'open'`)
+        .run(`Comptabilisé avec l’achat #${txId}`, nowIso(), roundup.id);
+    }
     return entryId;
   });
 }
@@ -110,10 +128,12 @@ export interface ReconcileResult {
   needs_receipt: number;
   needs_info: number;
   questions_created: number;
+  /** Épargne par arrondi : crédits reliés à leur achat, achats recomptabilisés au net */
+  roundups: RoundupResult;
 }
 
 export function autoReconcile(db: DB, opts: { accountId?: number } = {}): ReconcileResult {
-  const res: ReconcileResult = { examined: 0, booked: { payments: 0, receipts: 0, transfers: 0, cash: 0, fees: 0 }, needs_receipt: 0, needs_info: 0, questions_created: 0 };
+  const res: ReconcileResult = { examined: 0, booked: { payments: 0, receipts: 0, transfers: 0, cash: 0, fees: 0 }, needs_receipt: 0, needs_info: 0, questions_created: 0, roundups: { linked: 0, rebooked: 0, questions: 0 } };
   const ownAccounts = new Map(
     (db.prepare("SELECT id, iban FROM accounts WHERE iban IS NOT NULL AND archived = 0").all() as { id: number; iban: string }[])
       .map((a) => [a.iban.replace(/\s/g, ''), a.id]),
@@ -123,6 +143,8 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
   const fees = accountByCode(db, '6900');
 
   return transaction(db, () => {
+    res.roundups = linkRoundups(db);
+    res.questions_created += res.roundups.questions;
     const txs = db.prepare(
       `SELECT * FROM bank_transactions WHERE entry_id IS NULL AND status IN ('unmatched','needs_receipt','needs_info')
        ${opts.accountId ? 'AND account_id = ?' : ''} ORDER BY booked_on, id`,
@@ -130,8 +152,12 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
 
     for (const t of txs) {
       res.examined++;
-      const amount = Math.abs(t.amount_cents);
+      // Crédit d'arrondi non relié : question déjà posée par linkRoundups
+      if (isRoundupCredit(t)) { res.needs_info++; continue; }
       const debit = t.amount_cents < 0;
+      // Montant NET de l'achat (hors arrondi épargné) : c'est lui qu'on compare aux tickets/factures
+      const gross = Math.abs(t.amount_cents);
+      const amount = gross - (debit ? t.roundup_cents ?? 0 : 0);
       const who = t.counterparty ?? t.description ?? 'contrepartie inconnue';
 
       // 1) Virement entre ses propres comptes
@@ -222,10 +248,11 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
       if (wantsReceipt) res.needs_receipt++;
       else res.needs_info++;
       const when = t.purchased_at ? `le ${fmtDate(t.purchased_at.slice(0, 10))} à ${t.purchased_at.slice(11)}` : `le ${fmtDate(t.booked_on)}`;
+      const roundupNote = amount !== gross ? ` (débit ${chf(gross)} dont ${chf(gross - amount)} d’arrondi épargné)` : '';
       const q = wantsReceipt
-        ? `Ticket manquant : ${who}, ${chf(amount)} ${when}. Peux-tu photographier le ticket (ou préciser l’achat) ?`
+        ? `Ticket manquant : ${who}, ${chf(amount)}${roundupNote} ${when}. Peux-tu photographier le ticket (ou préciser l’achat) ?`
         : debit
-          ? `Débit de ${chf(amount)} – ${who} (${fmtDate(t.booked_on)}) : de quoi s’agit-il ?`
+          ? `Débit de ${chf(amount)}${roundupNote} – ${who} (${fmtDate(t.booked_on)}) : de quoi s’agit-il ?`
           : `Crédit de ${chf(amount)} – ${who} (${fmtDate(t.booked_on)}) : salaire, remboursement, autre ?`;
       if (ask(db, t.id, q)) res.questions_created++;
     }

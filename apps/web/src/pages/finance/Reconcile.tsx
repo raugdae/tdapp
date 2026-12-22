@@ -95,6 +95,10 @@ export function ReconcileTab() {
                 </div>
                 <div className="right">
                   <Money cents={t.amount_cents} className="big" />
+                  {!!t.roundup_cents && t.amount_cents < 0 && (
+                    <div className="muted small-text">achat <Money cents={-(Math.abs(t.amount_cents) - t.roundup_cents)} /> + <Money cents={t.roundup_cents} /> épargne</div>
+                  )}
+                  {!!t.roundup_of && <div className="muted small-text">arrondi de l’achat #{t.roundup_of}</div>}
                   <div><Badge tone={TONE[t.status]}>{BTX_LABEL[t.status]}</Badge></div>
                 </div>
               </div>
@@ -167,8 +171,13 @@ function BookModal({ tx, accounts, envelopes, onClose, onDone }: { tx: BankTx; a
   };
   return (
     <FormModal
-      title={`Comptabiliser ${fmtMoney(tx.amount_cents)} – ${tx.counterparty ?? ''}`}
-      intro={<p className="muted">{fmtDate(tx.booked_on)} · {tx.description}</p>}
+      title={`Comptabiliser ${fmtMoney(tx.roundup_cents && debit ? -(Math.abs(tx.amount_cents) - tx.roundup_cents) : tx.amount_cents)} – ${tx.counterparty ?? ''}`}
+      intro={<>
+        <p className="muted">{fmtDate(tx.booked_on)} · {tx.description}</p>
+        {!!tx.roundup_cents && debit && (
+          <p className="muted">Débit {fmtMoney(tx.amount_cents)} dont {fmtMoney(tx.roundup_cents)} d’épargne par arrondi : seule la dépense nette est imputée à l’enveloppe, l’arrondi va automatiquement en épargne.</p>
+        )}
+      </>}
       fields={fields}
       defaults={defaults as never}
       submitLabel="Comptabiliser"
@@ -245,6 +254,7 @@ function ImportCard({ bankAccounts, onDone }: { bankAccounts: Account[]; onDone:
           <div className="small-text">
             Comptabilisés automatiquement : {r.booked.payments} facture(s)/paiement(s), {r.booked.receipts} ticket(s), {r.booked.transfers} virement(s) interne(s),
             {' '}{r.booked.cash} retrait(s), {r.booked.fees} frais · Tickets réclamés : {r.needs_receipt} · À préciser : {r.needs_info}
+            {r.roundups && r.roundups.linked > 0 && <> · Arrondis épargnés reliés : {r.roundups.linked}{r.roundups.rebooked > 0 && ` (${r.roundups.rebooked} achat(s) recomptabilisé(s) au net)`}</>}
           </div>
         </div>
       )}

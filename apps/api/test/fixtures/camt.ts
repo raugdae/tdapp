@@ -5,7 +5,7 @@
 export const FIXTURE_IBAN = 'CH5604835012345678009';
 export const OTHER_OWN_IBAN = 'CH9300762011623852957'; // IBAN du compte 1020 de la démo
 
-interface E { amt: string; dir: 'DBIT' | 'CRDT'; date: string; ref: string; code: [string, string, string]; info: string; tx?: string }
+export interface E { amt: string; dir: 'DBIT' | 'CRDT'; date: string; ref: string; code: [string, string, string]; info: string; tx?: string }
 
 const entry = (e: E) => `
       <Ntry>
@@ -50,7 +50,7 @@ export const ENTRIES: E[] = [
   { amt: '23.80', dir: 'DBIT', date: '2026-12-10', ref: '90000009', code: ['PMNT', 'CCRD', 'POSD'], info: 'Achat Migros MM Exemple\n10.12.2026, 09:15, No carte Debit Mastercard 5555xxxxxx0000' },
 ];
 
-export function camtXml(entries: E[] = ENTRIES, opening = '1000.00', closingOverride?: string): string {
+export function camtXml(entries: E[] = ENTRIES, opening = '1000.00', closingOverride?: string, iban = FIXTURE_IBAN): string {
   const toC = (s: string) => Math.round(Number(s) * 100);
   const closing = closingOverride ?? ((toC(opening) + entries.reduce((s, e) => s + (e.dir === 'DBIT' ? -1 : 1) * toC(e.amt), 0)) / 100).toFixed(2);
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -60,7 +60,7 @@ export function camtXml(entries: E[] = ENTRIES, opening = '1000.00', closingOver
     <Stmt>
       <Id>STM-TEST-01</Id>
       <FrToDt><FrDtTm>2026-12-01T00:00:00.000+01:00</FrDtTm><ToDtTm>2026-12-21T23:59:59.999+01:00</ToDtTm></FrToDt>
-      <Acct><Id><IBAN>${FIXTURE_IBAN}</IBAN></Id><Ccy>CHF</Ccy><Ownr><Nm>Titulaire Fictif</Nm></Ownr></Acct>
+      <Acct><Id><IBAN>${iban}</IBAN></Id><Ccy>CHF</Ccy><Ownr><Nm>Titulaire Fictif</Nm></Ownr></Acct>
       <Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">${opening}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-01</Dt></Dt></Bal>
       <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt Ccy="CHF">${closing}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-21</Dt></Dt></Bal>
 ${entries.map(entry).join('\n')}

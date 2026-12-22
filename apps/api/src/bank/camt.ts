@@ -94,10 +94,18 @@ function remittance(tx: XmlNode): string | null {
 }
 
 /** Interprète le libellé banque (formats Raiffeisen) : méthode de paiement, commerçant, date d'achat. */
+/** Crédit d'épargne par arrondi (Raiffeisen). */
+export const ROUNDUP_RE = /^Crédit issu de l['’]épargne par arrondi/i;
+
 export function interpretInfo(info: string | null, code: string | null, amount: number): Pick<CamtEntry, 'payment_method' | 'purchased_at'> & { counterparty: string | null } {
   const lines = (info ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const first = lines[0] ?? '';
   let m: RegExpExecArray | null;
+  if (ROUNDUP_RE.test(first)) {
+    // « Crédit issu de l'épargne par arrondi » suivi de la ligne de l'achat d'origine
+    const parent = interpretInfo(lines.slice(1).join('\n'), null, -1);
+    return { payment_method: 'transfer', counterparty: parent.counterparty ? `Arrondi – ${parent.counterparty}` : first, purchased_at: parent.purchased_at };
+  }
   if ((m = /^Achat TWINT,\s*(.+)$/i.exec(first))) return { payment_method: 'twint', counterparty: m[1]!, purchased_at: null };
   if ((m = /^Achat\s+(.+)$/i.exec(first))) {
     const when = /(\d{2})\.(\d{2})\.(\d{4}),\s*(\d{2}:\d{2})/.exec(lines[1] ?? '');

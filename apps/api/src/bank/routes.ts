@@ -65,7 +65,7 @@ export function registerBankRoutes(r: Router): void {
       needs_receipt: { type: 'bool' },
     }, rest, 'update');
     const t = ctx.db.prepare('SELECT * FROM bank_transactions WHERE id = ?').get(id) as
-      { amount_cents: number; counterparty: string | null; description: string | null } | undefined;
+      { amount_cents: number; roundup_cents: number | null; counterparty: string | null; description: string | null } | undefined;
     if (!t) throw notFound('Mouvement introuvable');
 
     let splits: Split[];
@@ -83,7 +83,7 @@ export function registerBankRoutes(r: Router): void {
       });
     } else {
       if (!b.account_id) throw badRequest('account_id (ou splits) obligatoire');
-      splits = [{ account_id: b.account_id as number, envelope_id: (b.envelope_id as number | null) ?? null, amount_cents: Math.abs(t.amount_cents), memo: (b.memo as string | null) ?? null }];
+      splits = [{ account_id: b.account_id as number, envelope_id: (b.envelope_id as number | null) ?? null, amount_cents: Math.abs(t.amount_cents) - (t.amount_cents < 0 ? t.roundup_cents ?? 0 : 0), memo: (b.memo as string | null) ?? null }];
     }
     const types = ctx.db.prepare(`SELECT id, type FROM accounts WHERE id IN (${splits.map(() => '?').join(',')})`).all(...splits.map((s) => s.account_id)) as { id: number; type: string }[];
     if (types.length !== new Set(splits.map((s) => s.account_id)).size) throw badRequest('Compte inconnu');

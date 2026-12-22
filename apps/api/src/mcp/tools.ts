@@ -631,7 +631,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'list_transactions_to_process',
     title: 'Mouvements bancaires à traiter',
-    description: 'Débits/crédits importés du relevé qui attendent un ticket (needs_receipt) ou une précision (needs_info), avec la suggestion éventuelle (compte/enveloppe déjà utilisés pour ce commerçant). Une suggestion n’est PAS une certitude : fais-la confirmer par l’utilisateur.',
+    description: 'Débits/crédits importés du relevé qui attendent un ticket (needs_receipt) ou une précision (needs_info), avec la suggestion éventuelle (compte/enveloppe déjà utilisés pour ce commerçant). Une suggestion n’est PAS une certitude : fais-la confirmer par l’utilisateur. Épargne par arrondi : si net_purchase_chf est présent, c’est le montant réel de l’achat (à comparer au ticket et à ventiler) ; l’arrondi (roundup_saved_chf) part automatiquement en épargne.',
     inputSchema: obj({
       status: str('needs_receipt,needs_info,unmatched (défaut) | joker | matched | all'),
       query: str('Recherche (commerçant, libellé)'),
@@ -652,6 +652,8 @@ export const TOOLS: ToolDef[] = [
           const s = t.suggestion as { account_id: number; envelope_id: number | null } | null;
           return compact({
             id: t.id, booked_on: t.booked_on, amount_cents: t.amount_cents, counterparty: t.counterparty, description: t.description,
+            // Épargne par arrondi : la dépense à justifier/comptabiliser est le montant net
+            ...(t.roundup_cents ? { roundup_saved_cents: t.roundup_cents, net_purchase_cents: Math.abs(Number(t.amount_cents)) - Number(t.roundup_cents) } : {}),
             purchased_at: t.purchased_at, payment_method: t.payment_method, reference: t.reference, status: t.status, note: t.note,
             details: t.details, suggestion: s ? { account: accs.get(s.account_id), envelope: s.envelope_id ? envs.get(s.envelope_id) : null } : null,
           });

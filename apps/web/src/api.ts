@@ -174,6 +174,8 @@ export interface BankTx {
   value_on?: string | null; payment_method?: string | null; counterparty_iban?: string | null; reference?: string | null;
   purchased_at?: string | null; details?: { amount_cents: number; counterparty: string | null; reference: string | null }[] | null;
   suggestion?: { account_id: number; envelope_id: number | null; source: string; uses?: number } | null;
+  /** Épargne par arrondi : sur l'achat, montant parti en épargne ; sur la ligne d'arrondi, l'achat d'origine */
+  roundup_cents?: number | null; roundup_of?: number | null;
 }
 export interface ImportResult {
   format: string;
@@ -185,6 +187,7 @@ export interface ImportResult {
 export interface ReconcileResult {
   examined: number; booked: { payments: number; receipts: number; transfers: number; cash: number; fees: number };
   needs_receipt: number; needs_info: number; questions_created: number;
+  roundups?: { linked: number; rebooked: number; questions: number };
 }
 export interface Receipt {
   id: number; merchant: string; purchased_on: string; total_cents: number; currency: string;
