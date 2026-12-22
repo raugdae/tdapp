@@ -55,7 +55,13 @@ function filePath(cfg: Config, storageName: string): string {
 export function storeFile(db: DB, cfg: Config, data: Buffer, originalName: string | null): { id: number; mime: string } {
   if (data.length === 0) throw badRequest('Fichier vide');
   const mime = sniffMime(data);
-  if (!mime) throw new HttpError(415, 'unsupported_media_type', 'Formats acceptés : JPEG, PNG, WebP, HEIC, PDF');
+  if (!mime) {
+    const head = data.subarray(0, 4096).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+    if (head.startsWith('<') && /camt\.05[234]|BkToCstmrStmt/.test(head)) {
+      throw new HttpError(415, 'bank_statement', 'C’est un relevé bancaire (camt) : importez-le dans Finances → Rapprochement → 📥 Importer.');
+    }
+    throw new HttpError(415, 'unsupported_media_type', 'Formats acceptés : JPEG, PNG, WebP, HEIC, PDF');
+  }
   const storageName = randomToken(24);
   const target = filePath(cfg, storageName);
   fs.mkdirSync(path.dirname(target), { recursive: true });

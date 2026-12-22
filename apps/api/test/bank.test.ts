@@ -162,3 +162,17 @@ describe('Import & rapprochement', () => {
     assert.equal((await importXml('<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09"/>')).status, 400);
   });
 });
+
+describe('Relevé déposé au mauvais endroit', () => {
+  test('Documents : un camt.053 est refusé avec un message qui renvoie vers Rapprochement', async () => {
+    const doc = await c.post('/api/documents', { kind: 'other', title: 'Relevé' });
+    const res = await fetch(`${srv.base}/api/documents/${doc.json.id}/file`, {
+      method: 'POST', body: camtXml(),
+      headers: { cookie: c.cookie, origin: ORIGIN, 'x-tdapp-csrf': '1', 'content-type': 'application/xml' },
+    });
+    const j = (await res.json()) as any;
+    assert.equal(res.status, 415);
+    assert.equal(j.error, 'bank_statement');
+    assert.match(j.message, /Rapprochement/);
+  });
+});
