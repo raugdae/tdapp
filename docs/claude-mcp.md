@@ -23,6 +23,8 @@ Révocation : TDApp → **Paramètres → Claude (connecteur MCP) → Déconnect
 | `list_reference_data` | plan comptable, enveloppes et catégories de tâches |
 | `list_documents`, `view_document_file`, `save_document` | lire les photos « À trier » et les compléter (émetteur, montant, échéance, référence QR) |
 | `list_tasks`, `save_task`, `save_task_category`, `get_agenda` | tâches par catégorie (admin, rangement, lessive, courses… personnalisables), rappels (notification), planification du rangement |
+| `list_availability`, `save_availability`, `delete_availability` | créneaux de rangement (récurrents, ponctuels) et indisponibilités (absences, vacances), replanification automatique |
+| `pin_block` | verrouiller, déplacer ou réserver un bloc de l’agenda : il ne bougera plus |
 | `list_projects`, `save_project` | projets de rangement et leurs étapes estimées (ajoutées dans l’ordre, puis planifiées) |
 | `plan_payment`, `get_envelopes`, `save_envelope` | paiements planifiés, budget du mois, création d’enveloppes (avec l’accord de l’utilisateur) |
 | `list_transactions_to_process`, `book_transaction`, `add_receipt` | rapprochement bancaire, tickets ventilés |

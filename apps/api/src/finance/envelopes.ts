@@ -75,6 +75,13 @@ export function envelopeSummary(db: DB, month: string, jokerLimit: number) {
     };
   });
 
+  // Dépenses du mois comptabilisées sans enveloppe (pour voir tout ce qui part)
+  const unassignedSpent = Number((db.prepare(
+    `SELECT COALESCE(SUM(l.debit_cents - l.credit_cents),0) v FROM journal_lines l
+     JOIN journal_entries e ON e.id = l.entry_id JOIN accounts a ON a.id = l.account_id
+     WHERE l.envelope_id IS NULL AND e.status = 'posted' AND a.type = 'expense' AND e.entry_date >= ? AND e.entry_date <= ?`,
+  ).get(first, last) as { v: number }).v);
+
   const bankBalance = balances(db, last)
     .filter((a) => a.is_bank === 1 && a.type === 'asset')
     .reduce((s, a) => s + Number(a.balance_cents), 0);
@@ -91,6 +98,8 @@ export function envelopeSummary(db: DB, month: string, jokerLimit: number) {
       envelopes_available_cents: totalAvailable,
       to_assign_cents: bankBalance - totalAvailable, // « À répartir »
       funding_needed_cents: list.reduce((s, e) => s + e.funding_needed_cents, 0),
+      spent_month_cents: list.reduce((s, e) => s + e.spent_month_cents, 0) + unassignedSpent,
+      unassigned_spent_month_cents: unassignedSpent,
     },
     jokers: { used: jokersUsed, limit: jokerLimit },
   };

@@ -2,6 +2,8 @@ import type { Caller } from './dispatch.ts';
 import { callApi } from './dispatch.ts';
 import { HttpError } from '../http/core.ts';
 import { loadFile } from '../files/service.ts';
+import { zonedToUtc, localParts } from '../util/tz.ts';
+import { todayLocal } from '../util/dates.ts';
 
 /**
  * Outils MCP exposés à Claude (claude.ai / Claude Desktop).
@@ -116,6 +118,47 @@ function pick(args: Json, keys: string[]): Json {
 }
 
 const DOC_KINDS = ['invoice', 'letter', 'receipt', 'vote', 'contract', 'tax', 'other'];
+
+// ------------------------------------------------------------------ créneaux
+const tz = () => process.env.TZ || 'Europe/Zurich';
+const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const TIME = { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' };
+
+interface AvailabilityRow {
+  id: number; label: string | null; weekday: number | null; on_date: string | null; until_on: string | null;
+  start_time: string; end_time: string; kind: 'available' | 'unavailable';
+}
+interface BlockRow { id: number; task_id: number; start_at: string; end_at: string; locked: number; title?: string }
+
+function describeAvailability(a: AvailabilityRow): Json {
+  const allDay = a.start_time === '00:00' && a.end_time === '23:59';
+  return compact({
+    id: a.id,
+    type: a.kind === 'unavailable' ? 'indisponible' : 'disponible',
+    quand: a.weekday !== null ? `chaque ${WEEKDAYS[a.weekday]}` : a.until_on ? `du ${a.on_date} au ${a.until_on}` : a.on_date,
+    horaire: allDay ? 'toute la journée' : `${a.start_time}–${a.end_time}`,
+    label: a.label,
+  }) as Json;
+}
+
+/** Heure locale lisible d'un horodatage UTC (« 2026-12-27 09:00 »). */
+function local(iso: string): string {
+  const p = localParts(Date.parse(iso), tz());
+  return `${p.date} ${p.time}`;
+}
+
+/** Relance le planificateur et renvoie un résumé (les blocs verrouillés ne bougent pas). */
+async function replan(c: Caller): Promise<Json> {
+  const r = await callApi<{ blocks: { title: string; start_at: string; end_at: string }[]; unscheduled: { title: string; remaining_minutes: number }[]; free_minutes_left: number }>(
+    c, 'POST', '/api/schedule/plan', {},
+  );
+  return compact({
+    blocs_planifies: r.blocks.length,
+    prochains: r.blocks.slice(0, 8).map((b) => `${local(b.start_at)}–${local(b.end_at).slice(11)} ${b.title}`),
+    non_planifie: r.unscheduled.map((u) => `${u.title} (reste ${u.remaining_minutes} min)`),
+    minutes_libres_restantes: r.free_minutes_left,
+  }) as Json;
+}
 
 // ------------------------------------------------------------------ outils
 export const TOOLS: ToolDef[] = [
@@ -265,7 +308,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_agenda',
     title: 'Agenda de rangement',
-    description: 'Créneaux planifiés (tâches placées dans les disponibilités). Avec replan=true, recalcule d’abord la planification sur `days` jours.',
+    description: 'Blocs planifiés (tâches placées dans les disponibilités), en heure locale, avec leur id et s’ils sont verrouillés. Avec replan=true, recalcule d’abord la planification sur `days` jours (les blocs verrouillés ne bougent pas). Pour engager l’utilisateur sur un bloc : pin_block.',
     inputSchema: obj({ from: date('Début (défaut aujourd’hui)'), to: date('Fin'), replan: { type: 'boolean' }, days: int('Horizon de replanification', { minimum: 1, maximum: 60 }) }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     run: async (c, a) => {
@@ -274,7 +317,144 @@ export const TOOLS: ToolDef[] = [
       const p = new URLSearchParams();
       if (a.from) p.set('from', String(a.from));
       if (a.to) p.set('to', String(a.to));
-      return { ...(plan ? { plan } : {}), agenda: compact(await callApi(c, 'GET', `/api/schedule?${p}`)) };
+      const blocks = await callApi<(BlockRow & { title: string; project_title: string | null; area: string | null; status: string })[]>(c, 'GET', `/api/schedule?${p}`);
+      // Heures locales (Suisse) et verrouillage explicites : c'est ce que pin_block manipule
+      const agenda = blocks.map((b) => compact({
+        id: b.id, task_id: b.task_id, debut: local(b.start_at), fin: local(b.end_at).slice(11), titre: b.title,
+        projet: b.project_title, lieu: b.area, statut: b.status, verrouille: b.locked === 1,
+      }));
+      return { ...(plan ? { plan } : {}), agenda };
+    },
+  },
+  {
+    name: 'list_availability',
+    title: 'Créneaux de disponibilité',
+    description: 'Créneaux où l’utilisateur peut ranger (récurrents chaque semaine ou ponctuels) et ses indisponibilités (vacances, rendez-vous), qui retirent du temps aux créneaux. Les ponctuels passés sont omis.',
+    inputSchema: obj({ include_past: { type: 'boolean', description: 'Inclure les créneaux ponctuels passés' } }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const today = todayLocal(tz());
+      const all = (await callApi<{ items: AvailabilityRow[] }>(c, 'GET', '/api/availability?limit=500&sort=on_date')).items;
+      const keep = all.filter((x) => a.include_past || x.on_date === null || (x.until_on ?? x.on_date) >= today);
+      const order = (x: AvailabilityRow) => (x.weekday !== null ? `0${(x.weekday + 6) % 7}${x.start_time}` : `1${x.on_date}${x.start_time}`);
+      keep.sort((x, y) => order(x).localeCompare(order(y)));
+      return {
+        recurrents: keep.filter((x) => x.weekday !== null).map(describeAvailability),
+        ponctuels: keep.filter((x) => x.weekday === null).map(describeAvailability),
+      };
+    },
+  },
+  {
+    name: 'save_availability',
+    title: 'Créer / modifier un créneau',
+    description: 'Ajoute (sans id) ou modifie (avec id) un créneau : soit récurrent (weekday, ex. « chaque mercredi 19:00–20:30 »), soit ponctuel (date, et until pour plusieurs jours). kind=unavailable pour une indisponibilité (« samedi 28 je ne suis pas là », vacances du 24 au 31 avec all_day=true) : elle retire ce temps aux créneaux récurrents. Heures locales (Suisse). Ne modifie les créneaux que si l’utilisateur le demande. Replanifie ensuite automatiquement (replan=false pour l’éviter).',
+    inputSchema: obj({
+      id: int('Créneau existant'),
+      kind: str('available (défaut) | unavailable', { enum: ['available', 'unavailable'] }),
+      weekday: str('Jour récurrent', { enum: WEEKDAYS }),
+      date: date('Date (ponctuel)'),
+      until: date('Dernier jour d’une plage ponctuelle (inclus)'),
+      start_time: { ...TIME, description: 'Début HH:MM' },
+      end_time: { ...TIME, description: 'Fin HH:MM' },
+      all_day: { type: 'boolean', description: 'Journée entière (au lieu de start_time/end_time)' },
+      label: str('Libellé (ex. « Vacances », « Soirée »)'),
+      replan: { type: 'boolean', description: 'Replanifier ensuite (défaut true)' },
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      if (a.weekday !== undefined && a.date !== undefined) bad('weekday (récurrent) OU date (ponctuel), pas les deux');
+      const body: Json = pick(a, ['kind', 'label']);
+      if (a.weekday !== undefined) {
+        const wd = WEEKDAYS.indexOf(String(a.weekday).toLowerCase());
+        if (wd < 0) bad(`weekday : ${WEEKDAYS.join(', ')}`);
+        Object.assign(body, { weekday: wd, on_date: null, until_on: null });
+      }
+      if (a.date !== undefined) Object.assign(body, { on_date: a.date, weekday: null });
+      if (a.until !== undefined) body.until_on = a.until;
+      if (a.all_day) Object.assign(body, { start_time: '00:00', end_time: '23:59' });
+      else Object.assign(body, pick(a, ['start_time', 'end_time']));
+      let row: AvailabilityRow;
+      if (a.id) row = await callApi<AvailabilityRow>(c, 'PATCH', `/api/availability/${Number(a.id)}`, body);
+      else {
+        if (body.weekday === undefined && body.on_date === undefined) bad('weekday ou date obligatoire');
+        if (!body.start_time || !body.end_time) bad('start_time et end_time (ou all_day) obligatoires');
+        row = await callApi<AvailabilityRow>(c, 'POST', '/api/availability', { kind: 'available', ...body });
+      }
+      return { creneau: describeAvailability(row), ...(a.replan === false ? {} : { planning: await replan(c) }) };
+    },
+  },
+  {
+    name: 'delete_availability',
+    title: 'Supprimer un créneau',
+    description: 'Supprime un créneau ou une indisponibilité (id via list_availability), puis replanifie (replan=false pour l’éviter). Uniquement à la demande de l’utilisateur.',
+    inputSchema: obj({ id: int('Créneau'), replan: { type: 'boolean', description: 'Replanifier ensuite (défaut true)' } }, ['id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      await callApi(c, 'DELETE', `/api/availability/${Number(a.id)}`);
+      return { supprime: Number(a.id), ...(a.replan === false ? {} : { planning: await replan(c) }) };
+    },
+  },
+  {
+    name: 'pin_block',
+    title: 'Verrouiller / déplacer un créneau planifié',
+    description: 'Engage l’utilisateur sur un moment précis : un bloc verrouillé n’est plus jamais déplacé par le planificateur. '
+      + '• block_id seul : verrouille le bloc tel qu’il est planifié (get_agenda donne les id). '
+      + '• block_id + date/time : le déplace (durée conservée, ou minutes) et le verrouille. '
+      + '• task_id + date + time : réserve un bloc verrouillé pour cette tâche (durée = minutes, sinon l’estimation de la tâche), même hors des disponibilités. '
+      + '• locked=false : le libère (le planificateur pourra le replacer). '
+      + 'Heures locales (Suisse). Replanifie ensuite le reste autour (replan=false pour l’éviter).',
+    inputSchema: obj({
+      block_id: int('Bloc planifié (get_agenda)'),
+      task_id: int('Tâche à placer (si pas de block_id)'),
+      date: date('Jour'),
+      time: { ...TIME, description: 'Heure de début HH:MM' },
+      minutes: int('Durée en minutes', { minimum: 5, maximum: 720 }),
+      locked: { type: 'boolean', description: 'true (défaut) = verrouiller ; false = libérer' },
+      replan: { type: 'boolean', description: 'Replanifier ensuite (défaut true)' },
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const locked = a.locked !== false;
+      let block: BlockRow;
+      let start: number | null = null;
+      let minutes = a.minutes === undefined ? null : Number(a.minutes);
+      if (a.block_id) {
+        block = await callApi<BlockRow>(c, 'GET', `/api/schedule-blocks/${Number(a.block_id)}`);
+        const cur = localParts(Date.parse(block.start_at), tz());
+        if (a.date !== undefined || a.time !== undefined) start = zonedToUtc(String(a.date ?? cur.date), String(a.time ?? cur.time), tz());
+        minutes ??= Math.round((Date.parse(block.end_at) - Date.parse(block.start_at)) / 60_000);
+      } else {
+        if (!a.task_id) bad('block_id ou task_id obligatoire');
+        if (a.date === undefined || a.time === undefined) bad('date et time obligatoires pour placer une tâche');
+        if (!locked) bad('Un nouveau bloc est forcément verrouillé');
+        const task = await callApi<{ estimate_minutes: number | null; title: string }>(c, 'GET', `/api/tasks/${Number(a.task_id)}`);
+        minutes ??= task.estimate_minutes;
+        if (!minutes) bad('minutes obligatoire (la tâche n’a pas d’estimation)');
+        start = zonedToUtc(String(a.date), String(a.time), tz());
+      }
+      if (start !== null && start < Date.now() - 60_000) bad('Ce moment est déjà passé');
+
+      const warnings: string[] = [];
+      if (start !== null) {
+        const end = start + minutes! * 60_000;
+        const day = localParts(start, tz()).date;
+        const others = await callApi<BlockRow[]>(c, 'GET', `/api/schedule?from=${day}&to=${day}`);
+        for (const o of others) {
+          if (o.id === Number(a.block_id) || !o.locked) continue;
+          if (Date.parse(o.start_at) < end && Date.parse(o.end_at) > start) warnings.push(`Chevauche le bloc verrouillé « ${o.title} » (${local(o.start_at)}–${local(o.end_at).slice(11)})`);
+        }
+        const span = { start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(), locked };
+        block = a.block_id
+          ? await callApi<BlockRow>(c, 'PATCH', `/api/schedule-blocks/${Number(a.block_id)}`, span)
+          : await callApi<BlockRow>(c, 'POST', '/api/schedule-blocks', { task_id: Number(a.task_id), ...span });
+      } else {
+        block = await callApi<BlockRow>(c, 'PATCH', `/api/schedule-blocks/${Number(a.block_id)}`, { locked });
+      }
+      return compact({
+        bloc: { id: block.id, task_id: block.task_id, debut: local(block.start_at), fin: local(block.end_at), verrouille: Boolean(block.locked) },
+        avertissements: warnings.length ? warnings : undefined,
+        ...(a.replan === false ? {} : { planning: await replan(c) }),
+      });
     },
   },
   {

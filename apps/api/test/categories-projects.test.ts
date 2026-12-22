@@ -150,3 +150,14 @@ describe('MCP : catégories, projets, enveloppes', () => {
     assert.ok(ref.envelopes.some((x: any) => x.name === 'Cadeaux de Noël'));
   });
 });
+
+describe('Dépenses du mois (donut)', () => {
+  test('total = somme des enveloppes + dépenses sans enveloppe', async () => {
+    const r = await c.get('/api/finance/envelopes');
+    assert.equal(r.status, 200);
+    const t = r.json.totals;
+    assert.equal(typeof t.unassigned_spent_month_cents, 'number');
+    const byEnvelope = r.json.envelopes.reduce((s: number, e: any) => s + e.spent_month_cents, 0);
+    assert.equal(t.spent_month_cents, byEnvelope + t.unassigned_spent_month_cents);
+  });
+});

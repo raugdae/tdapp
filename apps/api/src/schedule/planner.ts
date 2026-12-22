@@ -5,7 +5,7 @@ import { zonedToUtc, localParts } from '../util/tz.ts';
 
 /**
  * Planificateur : répartit les tâches estimées dans les fenêtres de disponibilité.
- * - fenêtres récurrentes (jour de semaine) + ponctuelles (date), en heure locale
+ * - fenêtres récurrentes (jour de semaine) + ponctuelles (date ou plage), en heure locale, moins les indisponibilités
  * - les blocs verrouillés sont conservés et occupent le temps ; les autres blocs futurs sont recalculés
  * - ordre : priorité, échéance, puis ordre (position) au sein d'un projet ; une étape d'un projet
  *   ne commence jamais avant la fin de l'étape précédente
@@ -47,16 +47,20 @@ function subtract(intervals: Interval[], busy: Interval[]): Interval[] {
 
 export function freeIntervals(db: DB, from: number, days: number, tz: string): Interval[] {
   const startDate = localParts(from, tz).date;
-  const windows = db.prepare('SELECT weekday, on_date, start_time, end_time FROM availability').all() as
-    { weekday: number | null; on_date: string | null; start_time: string; end_time: string }[];
+  const windows = db.prepare('SELECT weekday, on_date, until_on, start_time, end_time, kind FROM availability').all() as
+    { weekday: number | null; on_date: string | null; until_on: string | null; start_time: string; end_time: string; kind: string }[];
   const out: Interval[] = [];
+  const busy: Interval[] = [];
   for (let i = 0; i < days; i++) {
     const date = addDays(startDate, i);
     const wd = new Date(`${date}T00:00:00Z`).getUTCDay();
     for (const w of windows) {
-      if (w.on_date !== null ? w.on_date !== date : w.weekday !== wd) continue;
+      const applies = w.on_date !== null ? date >= w.on_date && date <= (w.until_on ?? w.on_date) : w.weekday === wd;
+      if (!applies) continue;
+      // 23:59 = jusqu'à minuit (journée entière)
+      const end = w.end_time === '23:59' ? zonedToUtc(addDays(date, 1), '00:00', tz) : zonedToUtc(date, w.end_time, tz);
+      if (w.kind === 'unavailable') { busy.push({ start: zonedToUtc(date, w.start_time, tz), end }); continue; }
       const start = Math.max(zonedToUtc(date, w.start_time, tz), from);
-      const end = zonedToUtc(date, w.end_time, tz);
       if (end - start >= MIN) out.push({ start, end });
     }
   }
@@ -68,7 +72,8 @@ export function freeIntervals(db: DB, from: number, days: number, tz: string): I
     if (last && i.start <= last.end) last.end = Math.max(last.end, i.end);
     else merged.push({ ...i });
   }
-  return merged;
+  // Les indisponibilités l'emportent sur les fenêtres (récurrentes ou ponctuelles)
+  return subtract(merged, busy).filter((i) => i.end - i.start >= MIN);
 }
 
 export function planSchedule(db: DB, opts: PlanOptions): PlanResult {

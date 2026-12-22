@@ -195,19 +195,32 @@ export const availability: ResourceDef = {
     label: ns(100),
     weekday: { type: 'int', min: 0, max: 6, nullable: true },
     on_date: ndate,
+    until_on: ndate,
     start_time: { type: 'time', required: true },
     end_time: { type: 'time', required: true },
+    kind: enumOf(['available', 'unavailable'] as const),
   },
-  filters: { weekday: { type: 'int', min: 0, max: 6, nullable: true } },
+  filters: { weekday: { type: 'int', min: 0, max: 6, nullable: true }, kind: enumOf(['available', 'unavailable'] as const) },
   dateField: 'on_date',
   sortable: ['weekday', 'on_date', 'start_time'],
   defaultSort: 'weekday',
   beforeWrite(_ctx, data, _mode, existing) {
+    // Passage en récurrent : la plage de dates n'a plus de sens
+    if (data.weekday !== undefined && data.weekday !== null) data.until_on ??= null;
     const merged = { ...existing, ...data };
-    if ((merged.weekday === null || merged.weekday === undefined) === (merged.on_date === null || merged.on_date === undefined)) {
+    const has = (v: unknown) => v !== null && v !== undefined;
+    if (has(merged.weekday) === has(merged.on_date)) {
       throw badRequest('Indiquez soit un jour de semaine (récurrent), soit une date (ponctuel)');
     }
     if (String(merged.start_time) >= String(merged.end_time)) throw badRequest("L'heure de fin doit suivre l'heure de début");
+    if (has(merged.until_on)) {
+      if (!has(merged.on_date)) throw badRequest('« Jusqu’au » ne s’applique qu’à un créneau ponctuel (date)');
+      const from = String(merged.on_date);
+      const to = String(merged.until_on);
+      if (to < from) throw badRequest('« Jusqu’au » doit suivre la date de début');
+      if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > 365) throw badRequest('Plage de dates limitée à un an');
+      if (to === from) data.until_on = null;
+    }
   },
 };
 

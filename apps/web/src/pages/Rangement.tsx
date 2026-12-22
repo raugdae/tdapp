@@ -96,12 +96,20 @@ function AvailabilitySection() {
   const av = useList<Availability>('availability', { sort: 'weekday' });
   const [editing, setEditing] = useState<Availability | 'new' | null>(null);
   const fields: FieldDef[] = [
-    { name: 'label', label: 'Libellé', type: 'text', nullable: true, maxLength: 100, placeholder: 'Ex. Soirée, samedi matin…' },
+    { name: 'kind', label: 'Type', type: 'select', required: true, options: [
+      { value: 'available', label: 'Disponible (je peux ranger)' },
+      { value: 'unavailable', label: 'Indisponible (absence, vacances…)' },
+    ], hint: 'Une indisponibilité retire ce temps aux créneaux récurrents' },
+    { name: 'label', label: 'Libellé', type: 'text', nullable: true, maxLength: 100, placeholder: 'Ex. Soirée, samedi matin, vacances…' },
     { name: 'weekday', label: 'Jour de semaine (récurrent)', type: 'select', numeric: true, nullable: true, options: WEEKDAYS.map((d, i) => ({ value: String(i), label: d })), hint: 'Laisser vide si date ponctuelle' },
     { name: 'on_date', label: 'Date (ponctuel)', type: 'date', nullable: true, hint: 'Laisser vide si récurrent' },
+    { name: 'until_on', label: 'Jusqu’au (inclus)', type: 'date', nullable: true, hint: 'Ponctuel sur plusieurs jours (vacances)' },
     { name: 'start_time', label: 'Début', type: 'time', required: true },
-    { name: 'end_time', label: 'Fin', type: 'time', required: true },
+    { name: 'end_time', label: 'Fin', type: 'time', required: true, hint: '23:59 = jusqu’à minuit (journée entière : 00:00 → 23:59)' },
   ];
+  const when = (a: Availability) => a.weekday !== null ? `${WEEKDAYS[a.weekday]} (chaque semaine)`
+    : a.until_on ? `Du ${fmtDate(a.on_date)} au ${fmtDate(a.until_on)}` : fmtDate(a.on_date);
+  const hours = (a: Availability) => (a.start_time === '00:00' && a.end_time === '23:59' ? 'toute la journée' : `${a.start_time}–${a.end_time}`);
   // Récurrents d'abord (lundi→dimanche), puis ponctuels par date
   const sorted = [...av.items].sort((a, b) => {
     if ((a.weekday === null) !== (b.weekday === null)) return a.weekday === null ? 1 : -1;
@@ -113,15 +121,16 @@ function AvailabilitySection() {
       <PageHeader title="Disponibilités">
         <button type="button" onClick={() => setEditing('new')}>＋ Fenêtre</button>
       </PageHeader>
-      <p className="muted">Indiquez quand vous pouvez ranger : l’agenda ci-dessus répartit les tâches estimées dans ces fenêtres.</p>
+      <p className="muted">Indiquez quand vous pouvez ranger : l’agenda ci-dessus répartit les tâches estimées dans ces fenêtres. Une indisponibilité (absence, vacances) en retire le temps correspondant.</p>
       <ErrorBox error={av.error} />
       {av.loaded && !sorted.length && <Empty>Aucune disponibilité définie.</Empty>}
       <ul className="plain-list">
         {sorted.map((a) => (
           <li key={a.id} className="row">
             <div>
-              <strong>{a.weekday !== null ? `${WEEKDAYS[a.weekday]} (chaque semaine)` : fmtDate(a.on_date)}</strong>
-              <span className="muted"> · {a.start_time}–{a.end_time}{a.label ? ` · ${a.label}` : ''}</span>
+              <strong>{when(a)}</strong>
+              {a.kind === 'unavailable' && <> <Badge tone="warn">indisponible</Badge></>}
+              <span className="muted"> · {hours(a)}{a.label ? ` · ${a.label}` : ''}</span>
             </div>
             <span className="spacer" />
             <button type="button" className="small" onClick={() => setEditing(a)}>Modifier</button>
@@ -138,7 +147,7 @@ function AvailabilitySection() {
           title={editing === 'new' ? 'Nouvelle disponibilité' : 'Modifier la disponibilité'}
           fields={fields}
           row={editing === 'new' ? null : (editing as never)}
-          defaults={{ start_time: '18:00', end_time: '20:00' }}
+          defaults={{ kind: 'available', start_time: '18:00', end_time: '20:00' }}
           onSave={async (payload, mode) => {
             if (mode === 'update') await api.patch(`/api/availability/${(editing as Availability).id}`, payload);
             else await api.post('/api/availability', payload);

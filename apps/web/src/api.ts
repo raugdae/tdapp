@@ -128,7 +128,8 @@ export interface Doc {
   status: 'inbox' | 'todo' | 'done' | 'archived'; notes: string | null; file_id: number | null;
 }
 export interface Availability {
-  id: number; label: string | null; weekday: number | null; on_date: string | null; start_time: string; end_time: string;
+  id: number; label: string | null; weekday: number | null; on_date: string | null; until_on: string | null;
+  start_time: string; end_time: string; kind: 'available' | 'unavailable';
 }
 export interface Account {
   id: number; code: string; name: string; type: AccountType; is_bank: number; iban: string | null;
@@ -153,7 +154,10 @@ export interface EnvelopeStatus {
 export interface Jokers { used: number; limit: number }
 export interface EnvelopeSummary {
   month: string; envelopes: EnvelopeStatus[]; jokers: Jokers;
-  totals: { bank_balance_cents: number; envelopes_available_cents: number; to_assign_cents: number; funding_needed_cents: number };
+  totals: {
+    bank_balance_cents: number; envelopes_available_cents: number; to_assign_cents: number; funding_needed_cents: number;
+    spent_month_cents: number; unassigned_spent_month_cents: number;
+  };
 }
 export interface JournalLine {
   id: number; entry_id: number; account_id: number; debit_cents: number; credit_cents: number;

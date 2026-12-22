@@ -228,3 +228,17 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; color:
 .import-result { padding: .6rem .8rem; border-radius: 8px; background: var(--surface-2); margin: .5rem 0; }
 .import-result.bad { outline: 2px solid var(--danger); }
 label.inline { display: inline-flex; gap: .4rem; align-items: center; }
+
+/* ---- Donut (répartition des dépenses) */
+.donut { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; }
+.donut-chart { width: 200px; height: 200px; flex: none; }
+.donut-slice { stroke: var(--surface); stroke-width: 2px; stroke-linejoin: round; transition: opacity .15s; cursor: default; }
+.donut-slice.dim { opacity: .35; }
+.donut-value { fill: var(--text); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.donut-caption { fill: var(--muted); font-size: 11px; }
+.donut-legend { list-style: none; margin: 0; padding: 0; flex: 1 1 240px; display: flex; flex-direction: column; gap: .15rem; }
+.donut-legend li { display: grid; grid-template-columns: 12px 1fr auto 4.2rem; align-items: center; gap: .5rem; padding: .2rem .4rem; border-radius: 6px; }
+.donut-legend li.on, .donut-legend li:focus-visible { background: var(--surface-2); outline: none; }
+.donut-legend .swatch { width: 12px; height: 12px; }
+.donut-legend .num { font-variant-numeric: tabular-nums; text-align: right; }
+.donut-legend .share { font-size: .85rem; }

@@ -3,7 +3,8 @@ import { api, type Account, type Envelope, type EnvelopeStatus, type EnvelopeSum
 import { useFetch, useList } from '../../hooks';
 import { Badge, Card, Empty, ErrorBox, Loading, Money, Progress, Stat } from '../../components/ui';
 import { FormModal, opts, type FieldDef } from '../../components/Form';
-import { fmtDate, fmtMonth, shiftMonth, thisMonth } from '../../format';
+import { Donut, type DonutItem } from '../../components/Donut';
+import { fmtDate, fmtMoney, fmtMonth, shiftMonth, thisMonth } from '../../format';
 
 export const ENVELOPE_KINDS: [string, string][] = [['spending', 'Dépenses courantes'], ['bill', 'Factures'], ['reserve', 'Réserve'], ['savings', 'Épargne']];
 const kindLabel = (k: string) => ENVELOPE_KINDS.find(([v]) => v === k)?.[1] ?? k;
@@ -54,6 +55,7 @@ export function EnvelopesTab() {
             <Stat label="Apports nécessaires" tone={t.funding_needed_cents > 0 ? 'warn' : undefined}><Money cents={t.funding_needed_cents} /></Stat>
             <Stat label="Jokers" tone={sum.data.jokers.used >= sum.data.jokers.limit ? 'bad' : undefined}>{sum.data.jokers.used} / {sum.data.jokers.limit}</Stat>
           </div>
+          <SpendingCard sum={sum.data} month={month} />
           {!sum.data.envelopes.length && <Empty>Aucune enveloppe. Créez-en une pour commencer.</Empty>}
           <div className="grid cards">
             {sum.data.envelopes.map((e) => (
@@ -137,5 +139,27 @@ export function EnvelopesTab() {
         />
       )}
     </>
+  );
+}
+
+/** Plus de 7 parts : les 6 plus grosses + « Autres » (au-delà, l'anneau devient illisible). */
+const MAX_SLICES = 7;
+
+function SpendingCard({ sum, month }: { sum: EnvelopeSummary; month: string }) {
+  const spent = sum.envelopes.filter((e) => e.spent_month_cents > 0).sort((a, b) => b.spent_month_cents - a.spent_month_cents);
+  let items: DonutItem[] = spent.map((e) => ({ key: String(e.id), label: e.name, cents: e.spent_month_cents, color: e.color }));
+  if (items.length > MAX_SLICES) {
+    const rest = items.slice(MAX_SLICES - 1);
+    items = [...items.slice(0, MAX_SLICES - 1), { key: 'other', label: `Autres (${rest.length})`, cents: rest.reduce((t, i) => t + i.cents, 0), color: null }];
+  }
+  const unassigned = sum.totals.unassigned_spent_month_cents;
+  if (unassigned > 0) items.push({ key: 'none', label: 'Sans enveloppe', cents: unassigned, color: null, hatched: true });
+  return (
+    <Card>
+      <h2>Où part l’argent — {fmtMonth(month)}</h2>
+      {items.length
+        ? <Donut items={items} centerLabel="dépensé" ariaLabel={`Dépenses de ${fmtMonth(month)} par enveloppe : ${items.map((i) => `${i.label} ${fmtMoney(i.cents)}`).join(', ')}`} />
+        : <Empty>Aucune dépense comptabilisée ce mois-ci.</Empty>}
+    </Card>
   );
 }

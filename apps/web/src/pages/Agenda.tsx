@@ -65,6 +65,13 @@ export function AgendaSection({ onPlanned }: { onPlanned?: () => void }) {
                 {b.project_title && <span className="muted"> · {b.project_title}{b.area ? ` (${b.area})` : ''}</span>}
                 {b.locked === 1 && <> <Badge>verrouillé</Badge></>}
               </span>
+              <span className="spacer" />
+              <button type="button" className="small" title={b.locked ? 'Libérer : le planificateur pourra le déplacer' : 'Verrouiller : ce créneau ne bougera plus'}
+                aria-label={`${b.locked ? 'Libérer' : 'Verrouiller'} : ${b.title}`}
+                onClick={async () => {
+                  await attempt(() => api.patch(`/api/schedule-blocks/${b.id}`, { locked: !b.locked }), b.locked ? 'Créneau libéré' : 'Créneau verrouillé');
+                  agenda.reload();
+                }}>{b.locked ? '🔓' : '📌'}</button>
             </div>
           ))}
         </div>
