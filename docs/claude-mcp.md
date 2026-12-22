@@ -20,10 +20,11 @@ Révocation : TDApp → **Paramètres → Claude (connecteur MCP) → Déconnect
 | Outil | Rôle |
 |---|---|
 | `get_overview` | tableau de bord (retards, à trier, questions, jokers, enveloppes) |
-| `list_reference_data` | plan comptable et enveloppes |
+| `list_reference_data` | plan comptable, enveloppes et catégories de tâches |
 | `list_documents`, `view_document_file`, `save_document` | lire les photos « À trier » et les compléter (émetteur, montant, échéance, référence QR) |
-| `list_tasks`, `save_task`, `get_agenda` | tâches, rappels (notification), planification du rangement |
-| `plan_payment`, `get_envelopes` | paiements planifiés, budget du mois |
+| `list_tasks`, `save_task`, `save_task_category`, `get_agenda` | tâches par catégorie (admin, rangement, lessive, courses… personnalisables), rappels (notification), planification du rangement |
+| `list_projects`, `save_project` | projets de rangement et leurs étapes estimées (ajoutées dans l’ordre, puis planifiées) |
+| `plan_payment`, `get_envelopes`, `save_envelope` | paiements planifiés, budget du mois, création d’enveloppes (avec l’accord de l’utilisateur) |
 | `list_transactions_to_process`, `book_transaction`, `add_receipt` | rapprochement bancaire, tickets ventilés |
 | `use_joker` | joker (max 2/mois, contrôlé par le serveur ; uniquement sur demande explicite) |
 | `list_open_questions`, `answer_question` | questions en suspens |

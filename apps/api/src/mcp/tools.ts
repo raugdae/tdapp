@@ -77,6 +77,22 @@ async function accounts(c: Caller): Promise<Account[]> {
   return (await callApi<{ items: Account[] }>(c, 'GET', '/api/accounts?limit=500&archived=false')).items;
 }
 
+interface TaskCategory { id: number; key: string; label: string; archived: number }
+async function taskCategories(c: Caller): Promise<TaskCategory[]> {
+  return (await callApi<{ items: TaskCategory[] }>(c, 'GET', '/api/task-categories?limit=200&archived=false')).items;
+}
+
+const norm = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+/** Catégorie donnée par clé (« lessive ») ou libellé (« Lessive ») → clé. */
+async function categoryKeyOf(c: Caller, v: unknown): Promise<string | undefined> {
+  if (v === undefined || v === null || v === '') return undefined;
+  const list = await taskCategories(c);
+  const k = list.find((x) => x.key === String(v) || norm(x.label) === norm(String(v)));
+  if (!k) bad(`Catégorie inconnue « ${String(v)} ». Disponibles : ${list.map((x) => x.key).join(', ')} (save_task_category pour en créer une, avec l’accord de l’utilisateur)`);
+  return k.key;
+}
+
 async function envelopeId(c: Caller, v: unknown): Promise<number | null> {
   if (v === undefined || v === null || v === '') return null;
   const list = await envelopes(c);
@@ -113,13 +129,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'list_reference_data',
-    title: 'Comptes et enveloppes',
-    description: 'Plan comptable (codes de comptes) et enveloppes budgétaires. À consulter avant de comptabiliser une dépense ou de ventiler un ticket.',
+    title: 'Comptes, enveloppes et catégories',
+    description: 'Plan comptable (codes de comptes), enveloppes budgétaires et catégories de tâches. À consulter avant de comptabiliser une dépense, de ventiler un ticket, de créer une enveloppe ou de classer une tâche.',
     inputSchema: obj({}),
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (c) => ({
       accounts: (await accounts(c)).map((a) => ({ code: a.code, name: a.name, type: a.type })),
       envelopes: (await envelopes(c)).map((e) => ({ id: e.id, name: e.name, kind: e.kind })),
+      task_categories: (await taskCategories(c)).map((k) => ({ key: k.key, label: k.label })),
     }),
   },
   // ------------------------------------------------ Documents
@@ -193,10 +210,11 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'list_tasks',
     title: 'Lister les tâches',
-    description: 'Tâches (admin, rangement, finance). Par défaut les tâches ouvertes, triées par échéance.',
+    description: 'Tâches, par catégorie (admin, rangement, finance, lessive, courses… : voir list_reference_data). Par défaut les tâches ouvertes, triées par échéance.',
     inputSchema: obj({
       status: str('todo,in_progress (défaut) | done | all'),
-      category: str('admin | rangement | finance | autre', { enum: ['admin', 'rangement', 'finance', 'autre'] }),
+      category: str('Clé ou libellé de catégorie (ex. courses)'),
+      project_id: int('Étapes d’un projet'),
       due_before: date('Échéance au plus tard'),
       query: str('Recherche texte'),
       limit: int('Nombre max (défaut 50)', { minimum: 1, maximum: 300 }),
@@ -206,7 +224,9 @@ export const TOOLS: ToolDef[] = [
       const p = new URLSearchParams({ limit: String(a.limit ?? 50), sort: 'due_on' });
       const st = String(a.status ?? 'todo,in_progress');
       if (st !== 'all') p.set('status', st);
-      if (a.category) p.set('category', String(a.category));
+      const cat = await categoryKeyOf(c, a.category);
+      if (cat) p.set('category', cat);
+      if (a.project_id) { p.set('project_id', String(Number(a.project_id))); p.set('sort', 'position'); }
       if (a.due_before) p.set('to', String(a.due_before));
       if (a.query) p.set('q', String(a.query));
       const r = await callApi<{ items: Json[]; total: number }>(c, 'GET', `/api/tasks?${p}`);
@@ -216,12 +236,12 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'save_task',
     title: 'Créer / modifier une tâche',
-    description: 'Crée une tâche (sans id) ou la modifie (avec id ; status=done pour la terminer). Pour un rappel, renseigne remind_at (ISO 8601 avec fuseau, ex. 2027-01-10T09:00:00+01:00) : l’utilisateur reçoit une notification. estimate_minutes permet au planificateur de placer la tâche dans ses créneaux de rangement.',
+    description: 'Crée une tâche (sans id) ou la modifie (avec id ; status=done pour la terminer). Pour un rappel, renseigne remind_at (ISO 8601 avec fuseau, ex. 2027-01-10T09:00:00+01:00) : l’utilisateur reçoit une notification. estimate_minutes permet au planificateur de placer les tâches de catégorie « rangement » dans ses créneaux. Catégorie : une existante (list_reference_data) ; si aucune ne convient, propose d’en créer une avec save_task_category.',
     inputSchema: obj({
       id: int('Tâche existante'),
       title: str('Titre'),
       description: str('Détails'),
-      category: str('admin | rangement | finance | autre', { enum: ['admin', 'rangement', 'finance', 'autre'] }),
+      category: str('Clé ou libellé de catégorie (défaut admin)'),
       status: str('todo | in_progress | done | cancelled', { enum: ['todo', 'in_progress', 'done', 'cancelled'] }),
       priority: int('1 urgent … 4 bas', { minimum: 1, maximum: 4 }),
       due_on: date('Échéance'),
@@ -234,7 +254,9 @@ export const TOOLS: ToolDef[] = [
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     run: async (c, a) => {
-      const body = pick(a, ['title', 'description', 'category', 'status', 'priority', 'due_on', 'remind_at', 'estimate_minutes', 'project_id', 'parent_id', 'document_id', 'recurrence']);
+      const body = pick(a, ['title', 'description', 'status', 'priority', 'due_on', 'remind_at', 'estimate_minutes', 'project_id', 'parent_id', 'document_id', 'recurrence']);
+      const cat = await categoryKeyOf(c, a.category);
+      if (cat) body.category = cat;
       if (a.id) return compact(await callApi(c, 'PATCH', `/api/tasks/${Number(a.id)}`, body));
       if (!body.title) bad('title obligatoire');
       return compact(await callApi(c, 'POST', '/api/tasks', body));
@@ -253,6 +275,124 @@ export const TOOLS: ToolDef[] = [
       if (a.from) p.set('from', String(a.from));
       if (a.to) p.set('to', String(a.to));
       return { ...(plan ? { plan } : {}), agenda: compact(await callApi(c, 'GET', `/api/schedule?${p}`)) };
+    },
+  },
+  {
+    name: 'save_task_category',
+    title: 'Créer / modifier une catégorie de tâches',
+    description: 'Crée une catégorie de tâches (ex. « Lessive », « Courses », « Jardin ») ou en renomme / archive une (avec key). Vérifie d’abord list_reference_data pour ne pas créer de doublon, et ne crée une catégorie que si l’utilisateur le demande ou l’accepte.',
+    inputSchema: obj({
+      key: str('Catégorie existante à modifier (clé)'),
+      label: str('Libellé affiché'),
+      color: str('Couleur #RRGGBB', { pattern: '^#[0-9a-fA-F]{6}$' }),
+      archived: { type: 'boolean', description: 'Archiver (masquée des choix, tâches conservées)' },
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const body = pick(a, ['label', 'color']);
+      if (a.archived !== undefined) body.archived = Boolean(a.archived);
+      if (a.key) {
+        const all = (await callApi<{ items: TaskCategory[] }>(c, 'GET', '/api/task-categories?limit=200')).items;
+        const k = all.find((x) => x.key === String(a.key));
+        if (!k) bad(`Catégorie inconnue « ${String(a.key)} »`);
+        return compact(await callApi(c, 'PATCH', `/api/task-categories/${k.id}`, body));
+      }
+      if (!body.label) bad('label obligatoire');
+      return compact(await callApi(c, 'POST', '/api/task-categories', body));
+    },
+  },
+  // ------------------------------------------------ Projets (rangement)
+  {
+    name: 'list_projects',
+    title: 'Lister les projets',
+    description: 'Projets (surtout de rangement : une pièce, un placard…) avec l’avancement de leurs étapes. Avec project_id, renvoie aussi les étapes dans l’ordre.',
+    inputSchema: obj({
+      status: str('active (défaut) | paused | done | archived | all'),
+      kind: str('rangement | admin | autre', { enum: ['rangement', 'admin', 'autre'] }),
+      project_id: int('Détail d’un projet (avec ses étapes)'),
+    }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const steps = async (id: number) =>
+        (await callApi<{ items: Json[] }>(c, 'GET', `/api/tasks?project_id=${id}&sort=position&limit=300`)).items;
+      const progress = (list: Json[]) => {
+        const open = list.filter((t) => t.status === 'todo' || t.status === 'in_progress');
+        return {
+          steps_done: list.filter((t) => t.status === 'done').length,
+          steps_open: open.length,
+          open_minutes: open.reduce((s, t) => s + (Number(t.estimate_minutes) || 0), 0),
+        };
+      };
+      if (a.project_id) {
+        const id = Number(a.project_id);
+        const p = await callApi<Json>(c, 'GET', `/api/projects/${id}`);
+        const list = await steps(id);
+        return compact({ ...p, ...progress(list), steps: list.map((t) => pick(t, ['id', 'title', 'status', 'estimate_minutes', 'position', 'due_on'])) });
+      }
+      const q = new URLSearchParams({ limit: '200', sort: 'created_at' });
+      const st = String(a.status ?? 'active');
+      if (st !== 'all') q.set('status', st);
+      if (a.kind) q.set('kind', String(a.kind));
+      const projects = (await callApi<{ items: Json[] }>(c, 'GET', `/api/projects?${q}`)).items;
+      const out = [];
+      for (const p of projects) out.push(compact({ ...pick(p, ['id', 'title', 'kind', 'area', 'status']), ...progress(await steps(Number(p.id))) }));
+      return { projects: out };
+    },
+  },
+  {
+    name: 'save_project',
+    title: 'Créer / modifier un projet',
+    description: 'Crée un projet (sans id), p. ex. un rangement de pièce, ou modifie un projet existant (avec id ; status=done pour le clore). `steps` ajoute des étapes dans l’ordre, à la suite des étapes existantes : des petits modules de 15–45 min avec une estimation, que le planificateur placera dans les créneaux de rangement (get_agenda replan=true ensuite). Propose le découpage à l’utilisateur avant de le créer.',
+    inputSchema: obj({
+      id: int('Projet existant'),
+      title: str('Titre (ex. « Ranger le garage »)'),
+      kind: str('rangement (défaut) | admin | autre', { enum: ['rangement', 'admin', 'autre'] }),
+      area: str('Pièce / lieu'),
+      description: str('Détails'),
+      status: str('active | paused | done | archived', { enum: ['active', 'paused', 'done', 'archived'] }),
+      steps: {
+        type: 'array',
+        description: 'Étapes à ajouter, dans l’ordre',
+        maxItems: 50,
+        items: obj({
+          title: str('Étape'),
+          estimate_minutes: int('Durée estimée (min)', { minimum: 1, maximum: 1440 }),
+          description: str('Détails'),
+        }, ['title']),
+      },
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      // Étapes validées avant toute écriture : pas de projet à moitié créé
+      const steps = Array.isArray(a.steps) ? (a.steps as Json[]) : [];
+      if (steps.length > 50) bad('50 étapes maximum par appel');
+      for (const [i, s] of steps.entries()) {
+        if (typeof s?.title !== 'string' || !s.title.trim() || s.title.length > 200) bad(`steps[${i}].title : texte de 1 à 200 caractères attendu`);
+        if (s.estimate_minutes !== undefined && !(Number.isInteger(s.estimate_minutes) && Number(s.estimate_minutes) >= 1 && Number(s.estimate_minutes) <= 1440)) {
+          bad(`steps[${i}].estimate_minutes : entier de 1 à 1440 attendu`);
+        }
+      }
+      const body = pick(a, ['title', 'kind', 'area', 'description', 'status']);
+      let project: Json;
+      if (a.id) project = await callApi<Json>(c, 'PATCH', `/api/projects/${Number(a.id)}`, body);
+      else {
+        if (!body.title) bad('title obligatoire');
+        project = await callApi<Json>(c, 'POST', '/api/projects', { kind: 'rangement', ...body });
+      }
+      const id = Number(project.id);
+      const existing = (await callApi<{ items: Json[] }>(c, 'GET', `/api/tasks?project_id=${id}&sort=-position&limit=1`)).items;
+      let position = existing.length ? Number(existing[0]!.position) + 1 : 0;
+      const category = project.kind === 'admin' ? 'admin' : project.kind === 'autre' ? 'autre' : 'rangement';
+      const created: Json[] = [];
+      for (const s of steps) {
+        const t = await callApi<Json>(c, 'POST', '/api/tasks', {
+          title: String(s.title).trim(), category, project_id: id, position: position++, priority: 3,
+          ...(s.estimate_minutes !== undefined ? { estimate_minutes: s.estimate_minutes } : {}),
+          ...(s.description ? { description: s.description } : {}),
+        });
+        created.push(pick(t, ['id', 'title', 'estimate_minutes', 'position']));
+      }
+      return compact({ project: pick(project, ['id', 'title', 'kind', 'area', 'status']), steps_added: created });
     },
   },
   // ------------------------------------------------ Finances
@@ -282,6 +422,31 @@ export const TOOLS: ToolDef[] = [
     inputSchema: obj({ month: str('AAAA-MM (défaut mois courant)', { pattern: '^\\d{4}-\\d{2}$' }) }),
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (c, a) => compact(await callApi(c, 'GET', `/api/finance/envelopes${a.month ? `?${new URLSearchParams({ month: String(a.month) })}` : ''}`)),
+  },
+  {
+    name: 'save_envelope',
+    title: 'Créer / modifier une enveloppe',
+    description: 'Crée une enveloppe budgétaire (sans id) ou modifie une existante (avec id : apport mensuel, objectif, archivage). Vérifie d’abord list_reference_data pour éviter un doublon ; ne crée ou ne modifie une enveloppe que si l’utilisateur le demande ou l’a confirmé (son budget en dépend). kind : spending = dépenses courantes (courses, loisirs), bill = factures récurrentes, reserve = imprévus/réserve, savings = épargne avec objectif.',
+    inputSchema: obj({
+      id: int('Enveloppe existante'),
+      name: str('Nom (ex. « Vacances »)'),
+      kind: str('spending | bill | reserve | savings', { enum: ['spending', 'bill', 'reserve', 'savings'] }),
+      monthly_chf: num('Apport mensuel cible CHF'),
+      target_chf: num('Objectif CHF (réserve/épargne)'),
+      expense_account: str('Code du compte de charge par défaut (voir list_reference_data)'),
+      archived: { type: 'boolean', description: 'Archiver l’enveloppe' },
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const body = pick(a, ['name', 'kind']);
+      if (a.monthly_chf !== undefined) body.monthly_cents = toCents(a.monthly_chf, 'monthly_chf');
+      if (a.target_chf !== undefined) body.target_cents = a.target_chf === null ? null : toCents(a.target_chf, 'target_chf');
+      if (a.expense_account !== undefined) body.expense_account_id = await accountId(c, a.expense_account);
+      if (a.archived !== undefined) body.archived = Boolean(a.archived);
+      if (a.id) return compact(await callApi(c, 'PATCH', `/api/envelopes/${Number(a.id)}`, body));
+      if (!body.name || !body.kind) bad('name et kind obligatoires');
+      return compact(await callApi(c, 'POST', '/api/envelopes', body));
+    },
   },
   {
     name: 'list_transactions_to_process',

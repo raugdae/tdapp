@@ -13,8 +13,10 @@ const ID = '\\d+';
 const ALLOWED: [string, RegExp][] = ([
   ['GET', '/api/dashboard'],
   ['GET', '/api/accounts'],
-  ['GET', '/api/envelopes'],
+  ['GET', '/api/envelopes'], ['POST', '/api/envelopes'], ['PATCH', `/api/envelopes/${ID}`],
   ['GET', '/api/finance/envelopes'],
+  ['GET', '/api/task-categories'], ['POST', '/api/task-categories'], ['PATCH', `/api/task-categories/${ID}`],
+  ['GET', '/api/projects'], ['GET', `/api/projects/${ID}`], ['POST', '/api/projects'], ['PATCH', `/api/projects/${ID}`],
   ['GET', '/api/documents'], ['GET', `/api/documents/${ID}`], ['POST', '/api/documents'], ['PATCH', `/api/documents/${ID}`],
   ['GET', '/api/tasks'], ['POST', '/api/tasks'], ['PATCH', `/api/tasks/${ID}`],
   ['GET', '/api/schedule'], ['POST', '/api/schedule/plan'],

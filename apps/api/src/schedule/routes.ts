@@ -39,7 +39,7 @@ export function registerScheduleRoutes(r: Router): void {
     let categories: string[] | undefined;
     if (b.categories !== undefined) {
       const parsed = JSON.parse(String(b.categories)) as unknown;
-      const allowed = ['admin', 'rangement', 'finance', 'autre'];
+      const allowed = (ctx.db.prepare('SELECT key FROM task_categories').all() as { key: string }[]).map((x) => x.key);
       if (!Array.isArray(parsed) || !parsed.every((c) => allowed.includes(c))) {
         throw badRequest(`categories : tableau parmi ${allowed.join(', ')}`);
       }

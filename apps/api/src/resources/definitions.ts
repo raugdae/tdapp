@@ -1,6 +1,7 @@
 import type { ResourceDef } from './crud.ts';
 import { insertRow } from './crud.ts';
 import { badRequest, conflict } from '../http/core.ts';
+import type { Ctx } from '../http/core.ts';
 import { nowIso, type Row } from '../db/index.ts';
 import { nextOccurrence } from '../util/dates.ts';
 
@@ -30,6 +31,58 @@ const jsonParse = (...fields: string[]) => (row: Row): Row => {
 // ------------------------------------------------------------------ Admin
 const TASK_STATUS = ['todo', 'in_progress', 'done', 'cancelled'] as const;
 const RECURRENCE = ['weekly', 'monthly', 'quarterly', 'yearly'] as const;
+const CATEGORY_KEY = { type: 'string' as const, max: 30, pattern: /^[a-z0-9][a-z0-9-]*$/ };
+
+/** « Ménage & lessive » → « menage-lessive » */
+export function categoryKey(label: string): string {
+  return label.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, '');
+}
+
+/** Clés des catégories utilisables (non archivées). */
+export function activeCategoryKeys(db: Ctx['db']): string[] {
+  return (db.prepare('SELECT key FROM task_categories WHERE archived = 0 ORDER BY position, label').all() as { key: string }[]).map((r) => r.key);
+}
+
+export const taskCategories: ResourceDef = {
+  path: 'task-categories',
+  table: 'task_categories',
+  entity: 'task_category',
+  shape: {
+    key: CATEGORY_KEY,
+    label: s(40, true),
+    color: { type: 'string', max: 7, nullable: true, pattern: /^#[0-9a-fA-F]{6}$/ },
+    position: { type: 'int', min: 0, max: 10_000 },
+    archived: bool,
+  },
+  filters: { archived: bool },
+  search: ['label', 'key'],
+  sortable: ['position', 'label'],
+  defaultSort: 'position',
+  beforeWrite(ctx, data, mode, existing) {
+    if (mode === 'update') {
+      // La clé est référencée par les tâches : immuable (le libellé, lui, se renomme librement)
+      if (data.key !== undefined && data.key !== existing?.key) throw badRequest('La clé d’une catégorie ne peut pas changer : modifiez son libellé');
+      delete data.key;
+      if (existing?.builtin && data.archived) throw conflict('Catégorie utilisée par l’application : elle ne peut pas être archivée');
+      return;
+    }
+    data.key ??= categoryKey(String(data.label));
+    if (!data.key) throw badRequest('Libellé invalide : il doit contenir au moins une lettre ou un chiffre');
+    if (ctx.db.prepare('SELECT 1 FROM task_categories WHERE key = ?').get(data.key as string)) {
+      throw conflict(`La catégorie « ${String(data.key)} » existe déjà`);
+    }
+    if (data.position === undefined) {
+      const max = (ctx.db.prepare("SELECT MAX(position) m FROM task_categories WHERE key <> 'autre'").get() as { m: number | null }).m;
+      data.position = Math.min((Number(max) || 0) + 10, 999);
+    }
+  },
+  beforeDelete(ctx, existing) {
+    if (existing.builtin) throw conflict('Catégorie utilisée par l’application : suppression impossible');
+    const n = Number((ctx.db.prepare('SELECT COUNT(*) n FROM tasks WHERE category = ?').get(existing.key as string) as { n: number }).n);
+    if (n > 0) throw conflict(`${n} tâche(s) utilisent cette catégorie : archivez-la plutôt que de la supprimer`);
+  },
+};
 
 export const tasks: ResourceDef = {
   path: 'tasks',
@@ -39,7 +92,7 @@ export const tasks: ResourceDef = {
   shape: {
     title: s(200, true),
     description: ntext(),
-    category: enumOf(['admin', 'rangement', 'finance', 'autre']),
+    category: CATEGORY_KEY,
     status: enumOf(TASK_STATUS),
     priority: { type: 'int', min: 1, max: 4 },
     due_on: ndate,
@@ -53,7 +106,7 @@ export const tasks: ResourceDef = {
   },
   filters: {
     status: enumOf(TASK_STATUS),
-    category: enumOf(['admin', 'rangement', 'finance', 'autre']),
+    category: CATEGORY_KEY,
     project_id: nref('projects'),
     parent_id: nref('tasks'),
     document_id: nref('documents'),
@@ -62,7 +115,11 @@ export const tasks: ResourceDef = {
   dateField: 'due_on',
   sortable: ['due_on', 'priority', 'created_at', 'updated_at', 'title', 'position', 'status'],
   defaultSort: 'due_on',
-  beforeWrite(_ctx, data, mode, existing) {
+  beforeWrite(ctx, data, mode, existing) {
+    if (data.category !== undefined && data.category !== existing?.category) {
+      const keys = activeCategoryKeys(ctx.db);
+      if (!keys.includes(String(data.category))) throw badRequest(`Catégorie inconnue « ${String(data.category)} ». Disponibles : ${keys.join(', ')}`);
+    }
     if (mode === 'update' && data.parent_id !== undefined && data.parent_id === existing?.id) {
       throw badRequest('Une tâche ne peut pas être sa propre parente');
     }
@@ -218,6 +275,11 @@ export const envelopes: ResourceDef = {
   filters: { kind: enumOf(ENVELOPE_KINDS), archived: bool },
   sortable: ['position', 'name'],
   defaultSort: 'position',
+  beforeWrite(ctx, data, _mode, existing) {
+    if (data.name === undefined) return;
+    const dup = ctx.db.prepare('SELECT id FROM envelopes WHERE lower(name) = lower(?) AND id <> ?').get(String(data.name), Number(existing?.id ?? 0));
+    if (dup) throw conflict(`Une enveloppe « ${String(data.name)} » existe déjà`);
+  },
 };
 
 export const envelopeAllocations: ResourceDef = {
@@ -388,7 +450,7 @@ export const auditLog: ResourceDef = {
 };
 
 export const ALL_RESOURCES: ResourceDef[] = [
-  tasks, projects, documents, availability, scheduleBlocks,
+  tasks, taskCategories, projects, documents, availability, scheduleBlocks,
   accounts, envelopes, envelopeAllocations, plannedPayments, bankTransactions, receipts, receiptItems,
   questions, notifications, auditLog,
 ];

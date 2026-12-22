@@ -21,7 +21,14 @@ export function openDatabase(file: string): DB {
   return db;
 }
 
-export function migrate(db: DB): void {
+/**
+ * Applique les migrations dans l'ordre, chacune dans une transaction.
+ * Une migration qui commence par `-- migrate: foreign_keys=off` (reconstruction de table, seule façon de
+ * modifier une contrainte en SQLite) s'exécute clés étrangères désactivées, pour que le DROP TABLE ne
+ * déclenche pas les ON DELETE CASCADE ; l'intégrité est revérifiée (foreign_key_check) avant validation.
+ * `until` (tests) : s'arrête après ce fichier.
+ */
+export function migrate(db: DB, until?: string): void {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
     name TEXT PRIMARY KEY,
     applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -31,12 +38,23 @@ export function migrate(db: DB): void {
   );
   const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
   for (const f of files) {
+    if (until !== undefined && f > until) break;
     if (applied.has(f)) continue;
     const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, f), 'utf8');
-    tx(db, () => {
-      db.exec(sql);
-      db.prepare('INSERT INTO schema_migrations (name) VALUES (?)').run(f);
-    });
+    const fkOff = sql.startsWith('-- migrate: foreign_keys=off');
+    if (fkOff) db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      tx(db, () => {
+        db.exec(sql);
+        if (fkOff) {
+          const broken = db.prepare('PRAGMA foreign_key_check').all();
+          if (broken.length) throw new Error(`Migration ${f} : ${broken.length} référence(s) cassée(s) ${JSON.stringify(broken.slice(0, 3))}`);
+        }
+        db.prepare('INSERT INTO schema_migrations (name) VALUES (?)').run(f);
+      });
+    } finally {
+      if (fkOff) db.exec('PRAGMA foreign_keys = ON');
+    }
   }
 }
 

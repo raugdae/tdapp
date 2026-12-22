@@ -109,11 +109,14 @@ export interface Page<T> { items: T[]; total: number }
 
 export interface Task {
   id: number; title: string; description: string | null;
-  category: 'admin' | 'rangement' | 'finance' | 'autre';
+  category: string;
   status: 'todo' | 'in_progress' | 'done' | 'cancelled';
   priority: number; due_on: string | null; remind_at: string | null; estimate_minutes: number | null;
   project_id: number | null; parent_id: number | null; document_id: number | null;
   position: number; recurrence: string | null; completed_at: string | null;
+}
+export interface TaskCategory {
+  id: number; key: string; label: string; color: string | null; position: number; builtin: number; archived: number;
 }
 export interface Project {
   id: number; title: string; kind: 'rangement' | 'admin' | 'autre'; area: string | null;
