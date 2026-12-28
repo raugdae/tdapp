@@ -7,6 +7,7 @@ import { bankTransactions } from '../resources/definitions.ts';
 import { coerceField } from '../resources/validate.ts';
 import { createEntry, updateDraft, postEntry, reverseEntry, deleteDraft, getEntry, balances, signedBalance } from './ledger.ts';
 import { envelopeSummary, envelopeMovements } from './envelopes.ts';
+import { manualEntry, valuation, reverseManual } from './manual.ts';
 import { todayLocal, monthOf, addDays } from '../util/dates.ts';
 
 function optDate(ctx: Ctx, name: string): string | undefined {
@@ -79,6 +80,42 @@ export function registerFinanceRoutes(r: Router): void {
     const e = deleteDraft(ctx.db, id);
     log(ctx, 'delete', 'journal_entry', id, e);
     return { ok: true };
+  });
+
+  // ---------------- Écritures hors banque (titres, reprises) : utilisées par le MCP ----------------
+  // dry_run : aperçu sans écriture (le MCP le montre à l'utilisateur avant de confirmer)
+  const flags = (b: Record<string, unknown>) => ({ dryRun: b.dry_run === true, allowDuplicate: b.allow_duplicate === true });
+  const strip = (b: Record<string, unknown>) => { const { dry_run: _d, allow_duplicate: _a, ...rest } = b; return rest; };
+
+  r.post('/api/finance/manual-entries', async (ctx) => {
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = manualEntry(ctx.db, strip(b), flags(b));
+    if (!res.dry_run) {
+      const e = res.entry as unknown as { id: number; description: string };
+      log(ctx, 'create', 'journal_entry', e.id, { description: e.description, manual: true });
+      ctx.res.statusCode = 201;
+    }
+    return res;
+  });
+
+  r.post('/api/finance/valuations', async (ctx) => {
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = valuation(ctx.db, strip(b), flags(b));
+    if (!res.dry_run && res.entry) {
+      const e = res.entry as unknown as { id: number };
+      log(ctx, 'valuation', 'journal_entry', e.id, { account: res.account, as_of: res.as_of, value_cents: res.value_cents, difference_cents: res.difference_cents });
+      ctx.res.statusCode = 201;
+    }
+    return res;
+  });
+
+  r.post('/api/finance/manual-entries/:id/reverse', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const date = b.date === undefined ? todayLocal() : String(coerceField('date', { type: 'date' }, b.date));
+    const res = reverseManual(ctx.db, id, date, flags(b));
+    if (!res.dry_run) log(ctx, 'reverse', 'journal_entry', id, { reversal_id: (res.entry as unknown as { id: number }).id });
+    return res;
   });
 
   // ------------------------- Soldes & grand livre -------------------------

@@ -117,6 +117,12 @@ function pick(args: Json, keys: string[]): Json {
   return out;
 }
 
+/** Écritures hors banque : aperçu d'abord, écriture seulement après l'accord de l'utilisateur */
+const CONFIRM = 'CONFIRMATION OBLIGATOIRE : appelle d’abord sans confirmed (aperçu, rien n’est écrit), montre l’aperçu à l’utilisateur (date, comptes, montants), et ne rappelle avec confirmed=true qu’après son accord explicite. Jamais sur une supposition.';
+function confirmNote(r: Json): Json {
+  return r.dry_run ? { ...r, note: 'APERÇU — rien n’a été écrit. Montre-le à l’utilisateur et attends son accord avant de rappeler avec confirmed=true.' } : r;
+}
+
 const DOC_KINDS = ['invoice', 'letter', 'receipt', 'vote', 'contract', 'tax', 'other'];
 
 // ------------------------------------------------------------------ créneaux
@@ -699,6 +705,100 @@ export const TOOLS: ToolDef[] = [
       if (a.remember !== undefined) body.remember = a.remember;
       return compact(await callApi(c, 'POST', `/api/bank-transactions/${id}/book`, body));
     },
+  },
+  {
+    name: 'get_account_ledger',
+    title: 'Consulter les écritures d’un compte',
+    description: 'Grand livre d’un compte (ex. 1060 Titres) : solde d’ouverture, écritures validées avec leur numéro (entry_id), solde courant et de clôture. À consulter avant toute écriture manuelle ou valorisation, et pour retrouver l’écriture à contre-passer.',
+    inputSchema: obj({ account_code: str('Code du compte (list_reference_data)'), from: date('Depuis (inclus)'), to: date('Jusqu’au (inclus)') }, ['account_code']),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const q = new URLSearchParams();
+      if (a.from) q.set('from', String(a.from));
+      if (a.to) q.set('to', String(a.to));
+      const id = await accountId(c, a.account_code);
+      const r = await callApi<Json>(c, 'GET', `/api/finance/ledger/${id}${q.size ? `?${q}` : ''}`);
+      const acc = r.account as Json;
+      return compact({
+        account: `${acc.code} ${acc.name}`, type: acc.type,
+        opening_balance_cents: r.opening_balance_cents, closing_balance_cents: r.closing_balance_cents,
+        entries: (r.lines as Json[]).map((l) => ({
+          entry_id: l.entry_id, date: l.entry_date, description: l.description, reference: l.reference, memo: l.memo,
+          debit_cents: l.debit_cents || null, credit_cents: l.credit_cents || null, balance_cents: l.balance_cents,
+        })),
+      });
+    },
+  },
+  {
+    name: 'post_manual_entry',
+    title: 'Passer une écriture manuelle (hors banque)',
+    description: `Écriture qui ne vient pas d’un mouvement bancaire : reprise de solde, titres, impôt anticipé… Lignes au débit/crédit par code de compte, total débit = total crédit. Refusé : comptes bancaires, comptes de charge et enveloppes (ces écritures ne touchent ni le solde bancaire, ni le budget, ni l’argent libre). Contrepartie 2900 = reprise de solde d’ouverture (pas un revenu). Une écriture identique (même date, libellé et lignes) est refusée comme doublon. ${CONFIRM}`,
+    inputSchema: obj({
+      entry_date: date('Date de l’écriture'),
+      description: str('Libellé'),
+      reference: str('Référence (ex. « Doc 189 »)'),
+      lines: { type: 'array', minItems: 2, description: 'Lignes : chacune soit debit_chf, soit credit_chf', items: obj({ account_code: str('Code du compte'), debit_chf: num('Débit CHF'), credit_chf: num('Crédit CHF'), memo: str('Précision') }, ['account_code']) },
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' },
+      allow_duplicate: { type: 'boolean', description: 'Seconde écriture identique voulue, confirmée par l’utilisateur' },
+    }, ['entry_date', 'description', 'lines']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      if (!Array.isArray(a.lines)) bad('lines obligatoire');
+      const lines = await Promise.all((a.lines as Json[]).map(async (l, i) => {
+        const hasD = l.debit_chf !== undefined && l.debit_chf !== null;
+        const hasC = l.credit_chf !== undefined && l.credit_chf !== null;
+        if (hasD === hasC) bad(`Ligne ${i + 1} : indiquez soit debit_chf, soit credit_chf`);
+        return {
+          account_id: await accountId(c, l.account_code),
+          ...(hasD ? { debit_cents: toCents(l.debit_chf, 'debit_chf') } : { credit_cents: toCents(l.credit_chf, 'credit_chf') }),
+          ...(l.memo ? { memo: l.memo } : {}),
+        };
+      }));
+      const r = await callApi<Json>(c, 'POST', '/api/finance/manual-entries', {
+        entry_date: a.entry_date, description: a.description, ...(a.reference ? { reference: a.reference } : {}), lines,
+        dry_run: a.confirmed !== true, allow_duplicate: a.allow_duplicate === true,
+      });
+      return confirmNote(compact(r) as Json);
+    },
+  },
+  {
+    name: 'set_securities_value',
+    title: 'Valoriser des titres',
+    description: `Fixe la valeur totale d’un compte de titres (1060 par défaut) à une date : calcule l’écart avec le solde à cette date et le passe contre 3810 Variations de valeur des titres (ou 2900 pour une reprise initiale de solde, pas un revenu). La valeur donnée REMPLACE le solde, elle ne s’y ajoute pas ; rejouer le même appel ne change rien. Vérifie d’abord le compte avec get_account_ledger. ${CONFIRM}`,
+    inputSchema: obj({
+      as_of: date('Date de valeur'),
+      value_chf: num('Valeur totale du compte à cette date, en CHF'),
+      account_code: str('Compte de titres (défaut 1060)'),
+      counter_account_code: str('Contrepartie : 3810 (défaut, variation de valeur) ou 2900 (reprise initiale)'),
+      description: str('Libellé (ex. « Actions Bell : 16 × 262.00 »)'),
+      reference: str('Référence (ex. « Doc 189 »)'),
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' },
+    }, ['as_of', 'value_chf']),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const r = await callApi<Json>(c, 'POST', '/api/finance/valuations', {
+        account_id: await accountId(c, a.account_code ?? '1060'),
+        counter_account_id: await accountId(c, a.counter_account_code ?? '3810'),
+        as_of: a.as_of, value_cents: toCents(a.value_chf, 'value_chf'),
+        ...(a.description ? { description: a.description } : {}), ...(a.reference ? { reference: a.reference } : {}),
+        dry_run: a.confirmed !== true,
+      });
+      return confirmNote(compact(r) as Json);
+    },
+  },
+  {
+    name: 'reverse_entry',
+    title: 'Annuler une écriture (contre-passation)',
+    description: `Annule une écriture manuelle ou de valorisation par contre-passation (écriture inverse) : rien n’est supprimé. Refusé pour les écritures issues du rapprochement bancaire ou d’un ticket (à corriger depuis le rapprochement). entry_id : voir get_account_ledger. ${CONFIRM}`,
+    inputSchema: obj({
+      entry_id: int('Écriture à annuler'),
+      date: date('Date de la contre-passation (défaut aujourd’hui)'),
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur' },
+    }, ['entry_id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => confirmNote(compact(await callApi<Json>(c, 'POST', `/api/finance/manual-entries/${Number(a.entry_id)}/reverse`, {
+      ...(a.date ? { date: a.date } : {}), dry_run: a.confirmed !== true,
+    })) as Json),
   },
   {
     name: 'add_receipt',

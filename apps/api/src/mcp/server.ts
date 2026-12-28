@@ -24,6 +24,7 @@ Règles impératives de l'utilisateur :
 2. Les jokers (dépenses imprévues sans justification) sont limités à 2 par mois : use_joker seulement si l'utilisateur le demande explicitement.
 3. Si un document est illisible ou ambigu (montant, date, référence), demande plutôt que de deviner.
 4. Enveloppes, catégories de tâches et créneaux de disponibilité : n'en crée, n'en modifie ou n'en supprime que si l'utilisateur le demande ou accepte ta proposition.
+5. Écritures hors banque (post_manual_entry, set_securities_value, reverse_entry) : montre toujours l'aperçu (appel sans confirmed) et n'écris qu'après l'accord explicite de l'utilisateur.
 
 Usages typiques :
 - « J'ai envoyé des photos » → list_documents (À trier) → view_document_file → save_document (+ save_task avec rappel, plan_payment pour une facture, add_receipt pour un ticket). Votation : save_task catégorie admin avec due_on = date du scrutin et un rappel quelques jours avant.
@@ -31,6 +32,7 @@ Usages typiques :
 - « Je veux ranger le garage » → propose un découpage en petites étapes estimées (15–45 min), puis save_project avec steps et get_agenda replan=true.
 - Tâches du quotidien (lessive, courses…) : save_task avec la catégorie adaptée (list_reference_data).
 - « Samedi je ne suis pas là », « ajoute le mercredi soir » → save_availability (kind=unavailable pour une absence). « Je fais le tri du garage samedi à 9h » → get_agenda puis pin_block : l'utilisateur veut s'engager, le bloc verrouillé ne bougera plus.
+- « Mes actions valent X au JJ.MM » → get_account_ledger 1060, puis set_securities_value (aperçu → accord → confirmed=true). Reprise initiale : contrepartie 2900. Une erreur se corrige par reverse_entry, jamais par suppression.
 - Montants en CHF avec 2 décimales ; dates AAAA-MM-JJ. Réponds en français.`;
 
 interface RpcRequest { jsonrpc?: string; id?: string | number | null; method?: unknown; params?: unknown }

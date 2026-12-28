@@ -28,10 +28,11 @@ Révocation : TDApp → **Paramètres → Claude (connecteur MCP) → Déconnect
 | `list_projects`, `save_project` | projets de rangement et leurs étapes estimées (ajoutées dans l’ordre, puis planifiées) |
 | `plan_payment`, `get_envelopes`, `save_envelope` | paiements planifiés, budgets du mois (épargne approvisionnée à la main), patrimoine net, détail des dépenses d’une enveloppe, création d’enveloppes (avec l’accord de l’utilisateur) |
 | `list_transactions_to_process`, `book_transaction`, `add_receipt` | rapprochement bancaire, tickets ventilés |
+| `get_account_ledger`, `post_manual_entry`, `set_securities_value`, `reverse_entry` | écritures hors banque : grand livre d’un compte, écriture manuelle (ni banque, ni charge, ni enveloppe ; doublon refusé), valeur des titres fixée à une date (écart contre 3810, ou 2900 pour une reprise), annulation par contre-passation. Toujours un aperçu d’abord, écriture seulement avec `confirmed=true` après accord |
 | `use_joker` | joker (max 2/mois, contrôlé par le serveur ; uniquement sur demande explicite) |
 | `list_open_questions`, `answer_question` | questions en suspens |
 
-Claude **n'a pas** accès : à l'authentification (mots de passe, passkeys, sessions, jetons), à l'import de relevés, aux fichiers bruts autrement que par `view_document_file`, ni à la suppression d'écritures validées.
+Claude **n'a pas** accès : à l'authentification (mots de passe, passkeys, sessions, jetons), à l'import de relevés, aux fichiers bruts autrement que par `view_document_file`, ni à la suppression d'écritures validées (seulement la contre-passation des écritures hors banque).
 Chaque action est journalisée avec le canal `mcp` (Paramètres → Journal d'audit).
 
 Les règles « en cas de doute, demander » et « joker uniquement sur demande » sont transmises à Claude dans les instructions du serveur et dans la description des outils.
