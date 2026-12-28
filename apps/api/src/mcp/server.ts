@@ -24,7 +24,7 @@ Règles impératives de l'utilisateur :
 2. Les jokers (dépenses imprévues sans justification) sont limités à 2 par mois : use_joker seulement si l'utilisateur le demande explicitement.
 3. Si un document est illisible ou ambigu (montant, date, référence), demande plutôt que de deviner.
 4. Enveloppes, catégories de tâches et créneaux de disponibilité : n'en crée, n'en modifie ou n'en supprime que si l'utilisateur le demande ou accepte ta proposition.
-5. Écritures hors banque et corrections (post_manual_entry, set_securities_value, reverse_entry, post_card_statement, cancel_card_statement, correct_entry_allocation, unbook_transaction, link_roundup) : montre toujours l'aperçu (appel sans confirmed) et n'écris qu'après l'accord explicite de l'utilisateur.
+5. Écritures hors banque et corrections (post_manual_entry, set_securities_value, reverse_entry, post_card_statement, cancel_card_statement, correct_entry_allocation, unbook_transaction, link_roundup, merge_transfer_leg) : montre toujours l'aperçu (appel sans confirmed) et n'écris qu'après l'accord explicite de l'utilisateur.
 
 Usages typiques :
 - « J'ai envoyé des photos » → list_documents (À trier) → view_document_file → save_document (+ save_task avec rappel, plan_payment pour une facture, add_receipt pour un ticket). Votation : save_task catégorie admin avec due_on = date du scrutin et un rappel quelques jours avant.
@@ -36,6 +36,7 @@ Usages typiques :
 - « Voici mon relevé de carte » → view_document_file, toutes les lignes avec leur enveloppe (demande celles que tu ne connais pas), puis post_card_statement (aperçu → accord → confirmed=true).
 - « Cette dépense n'était pas des courses mais un cadeau » → get_entry_allocation (entry_id ou bank_transaction_id), propose la nouvelle ventilation complète, puis correct_entry_allocation avec le motif (aperçu → accord → confirmed=true). Le montant total et le lien bancaire ne changent pas.
 - Crédit d'arrondi (« Crédit issu de l'épargne par arrondi ») : jamais book_transaction, toujours link_roundup (rattaché à son achat par la date et l'heure). Mouvement comptabilisé par erreur → unbook_transaction, puis refaire (aperçu → accord → confirmed=true).
+- Virement entre mes comptes : ses deux jambes (une par relevé) partagent UNE écriture. « Vérifie les virements internes » → list_duplicate_transfers, puis merge_transfer_leg pour chaque doublon (aperçu → accord → confirmed=true).
 - Montants en CHF avec 2 décimales ; dates AAAA-MM-JJ. Réponds en français.`;
 
 interface RpcRequest { jsonrpc?: string; id?: string | number | null; method?: unknown; params?: unknown }

@@ -1,10 +1,11 @@
 import type { DB, Row } from '../db/index.ts';
 import { tx as transaction, nowIso } from '../db/index.ts';
-import { badRequest, conflict, notFound } from '../http/core.ts';
+import { badRequest, conflict, notFound, HttpError } from '../http/core.ts';
 import { createEntry } from '../finance/ledger.ts';
 import { addDays, nextOccurrence } from '../util/dates.ts';
 import { normalizeCounterparty } from './camt.ts';
 import { isRoundupCredit, linkRoundups, roundupEnvelope, type RoundupResult } from './roundup.ts';
+import { planTransfer, reuseMirrorEntry, attachMirror, type Leg } from './transfers.ts';
 
 /**
  * Rapprochement débits/crédits bancaires ↔ factures, paiements planifiés, tickets.
@@ -66,6 +67,9 @@ export function bookTransaction(db: DB, txId: number, splits: Split[], descripti
         ? `La ventilation (${chf(total)}) doit égaler le montant net de l’achat (${chf(expected)} = débit ${chf(t.amount_cents)} − arrondi épargné ${chf(roundup.amount_cents)})`
         : `La ventilation (${chf(total)}) doit égaler le montant du mouvement (${chf(t.amount_cents)})`);
     }
+    // Virement entre ses propres comptes : une seule écriture pour les deux jambes (la jambe miroir de l'autre relevé)
+    const plan = splits.length === 1 && !roundup ? planTransfer(db, t as unknown as Leg, splits[0]!.account_id) : { kind: 'none' as const };
+    if (plan.kind === 'reuse') return reuseMirrorEntry(db, t as unknown as Leg, plan);
     const lines = [
       ...splits.map((s) => ({
         account_id: s.account_id,
@@ -81,6 +85,7 @@ export function bookTransaction(db: DB, txId: number, splits: Split[], descripti
       source: opts.source ?? 'bank', reference: t.reference ? t.reference.slice(0, 100) : null, lines,
     });
     const entryId = Number(e.id);
+    if (plan.kind === 'pair') attachMirror(db, plan, entryId, txId);
     db.prepare(`UPDATE bank_transactions SET entry_id = ?, status = CASE WHEN status = 'joker' THEN 'joker' ELSE 'matched' END, suggestion = NULL WHERE id = ?`)
       .run(entryId, txId);
     db.prepare(`UPDATE questions SET status = 'answered', answer = COALESCE(answer, ?), answered_at = ? WHERE entity = 'bank_transaction' AND entity_id = ? AND status = 'open'`)
@@ -170,7 +175,10 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
        ${opts.accountId ? 'AND account_id = ?' : ''} ORDER BY booked_on, id`,
     ).all(...(opts.accountId ? [opts.accountId] : [])) as unknown as BankTx[];
 
+    const stillOpen = db.prepare('SELECT entry_id FROM bank_transactions WHERE id = ?');
     for (const t of txs) {
+      // Déjà rapproché pendant cette passe (autre jambe d'un virement interne, arrondi…)
+      if ((stillOpen.get(t.id) as { entry_id: number | null }).entry_id) continue;
       res.examined++;
       // Crédit d'arrondi non relié : question déjà posée par linkRoundups
       if (isRoundupCredit(t)) { res.needs_info++; continue; }
@@ -183,8 +191,16 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
       // 1) Virement entre ses propres comptes
       const other = t.counterparty_iban ? ownAccounts.get(t.counterparty_iban.replace(/\s/g, '')) : undefined;
       if (other && other !== t.account_id) {
-        bookTransaction(db, t.id, [{ account_id: other, amount_cents: amount }], `Virement interne – ${who}`);
-        res.booked.transfers++;
+        try {
+          bookTransaction(db, t.id, [{ account_id: other, amount_cents: amount }], `Virement interne – ${who}`);
+          res.booked.transfers++;
+        } catch (e) {
+          // Jambe miroir ambiguë ou comptabilisée autrement : on demande plutôt que de compter le virement deux fois
+          if (!(e instanceof HttpError) || e.status !== 409) throw e;
+          db.prepare("UPDATE bank_transactions SET status = 'needs_info' WHERE id = ?").run(t.id);
+          res.needs_info++;
+          if (ask(db, t.id, e.message)) res.questions_created++;
+        }
         continue;
       }
 

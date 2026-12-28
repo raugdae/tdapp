@@ -9,6 +9,7 @@ import { todayLocal } from '../util/dates.ts';
 import { importCamt } from './import.ts';
 import { autoReconcile, bookTransaction, learnRule, type Split } from './reconcile.ts';
 import { linkRoundupTo, unbookTransaction } from './roundup.ts';
+import { duplicateTransfers, mergeTransferLeg } from './transfers.ts';
 
 const MAX_STATEMENT = 30 * 1024 * 1024;
 
@@ -107,6 +108,18 @@ export function registerBankRoutes(r: Router): void {
     const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
     const res = unbookTransaction(ctx.db, id, { dryRun: b.dry_run === true });
     if (!res.dry_run) audit(ctx.db, { userId: ctx.auth!.userId, action: 'unbook', entity: 'bank_transaction', entityId: id, details: { reversed_entry_id: (res.undone as { entry_id: number }).entry_id }, ip: ctx.ip });
+    return res;
+  });
+
+  /** Virements internes comptabilisés deux fois (une écriture par jambe). */
+  r.get('/api/bank/transfer-duplicates', (ctx) => ({ items: duplicateTransfers(ctx.db) }));
+
+  /** Fusionne un virement en double : écriture de cette jambe contre-passée, jambe rattachée à l'écriture de l'autre. { dry_run? } */
+  r.post('/api/bank-transactions/:id/merge-transfer', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = mergeTransferLeg(ctx.db, id, { dryRun: b.dry_run === true });
+    if (!res.dry_run) audit(ctx.db, { userId: ctx.auth!.userId, action: 'merge_transfer', entity: 'bank_transaction', entityId: id, details: { reversed_entry_id: (res.reversed as { entry_id: number }).entry_id, kept_entry_id: (res.kept as { entry_id: number }).entry_id, mirror: res.mirror_transaction_id }, ip: ctx.ip });
     return res;
   });
 

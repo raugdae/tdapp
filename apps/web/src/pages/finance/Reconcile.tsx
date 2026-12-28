@@ -8,7 +8,10 @@ import { FormModal, type FieldDef } from '../../components/Form';
 import { Modal } from '../../components/Modal';
 import { fmtDate, fmtMoney, thisMonth } from '../../format';
 import { ReallocateModal } from './Reallocate';
-import { BankActionModal, isRoundupCredit } from './BankActions';
+import { BankActionModal, isRoundupCredit, type BankAction } from './BankActions';
+
+interface TransferLeg { transaction_id: number; account: string; booked_on: string; amount_cents: number; entry_id: number }
+interface TransferDuplicate { keep: TransferLeg; drop: TransferLeg }
 
 export const BTX_LABEL: Record<BtxStatus, string> = {
   unmatched: 'Non rapproché', matched: 'Rapproché', needs_receipt: 'Ticket manquant', needs_info: 'À préciser', joker: 'Joker', ignored: 'Historique / ignoré',
@@ -29,7 +32,8 @@ export function ReconcileTab() {
   const [jokerFor, setJokerFor] = useState<BankTx | null>(null);
   const [bookFor, setBookFor] = useState<BankTx | null>(null);
   const [fixEntry, setFixEntry] = useState<number | null>(null);
-  const [action, setAction] = useState<{ tx: BankTx; kind: 'unbook' | 'link' } | null>(null);
+  const [action, setAction] = useState<{ tx: BankTx; kind: BankAction } | null>(null);
+  const dups = useFetch<{ items: TransferDuplicate[] }>('/api/bank/transfer-duplicates');
 
   const accName = useMemo(() => new Map(accounts.items.map((a) => [a.id, `${a.code} ${a.name}`])), [accounts.items]);
   const envName = useMemo(() => new Map(envelopes.items.map((e) => [e.id, e.name])), [envelopes.items]);
@@ -38,7 +42,7 @@ export function ReconcileTab() {
     for (const r of receipts.items) if (r.bank_tx_id !== null) m.set(r.bank_tx_id, [...(m.get(r.bank_tx_id) ?? []), r]);
     return m;
   }, [receipts.items]);
-  const reload = () => { list.reload(); jok.reload(); receipts.reload(); };
+  const reload = () => { list.reload(); jok.reload(); receipts.reload(); dups.reload(); };
 
   const setStatus = async (t: BankTx, status: BtxStatus) => {
     await attempt(() => api.patch(`/api/bank-transactions/${t.id}`, { status }));
@@ -66,6 +70,21 @@ export function ReconcileTab() {
   return (
     <>
       <ImportCard bankAccounts={accounts.items.filter((a) => a.is_bank && a.type === 'asset')} onDone={reload} />
+      {!!dups.data?.items.length && (
+        <Card>
+          <h2>Virements internes comptés deux fois</h2>
+          <p className="muted small-text">Chaque jambe a sa propre écriture : la seconde est contre-passée et la jambe rattachée à l’écriture conservée.</p>
+          <ul className="plain-list">
+            {dups.data.items.map((d) => (
+              <li key={d.drop.transaction_id} className="row wrap">
+                <span>{fmtDate(d.drop.booked_on)} · <Money cents={Math.abs(d.drop.amount_cents)} /> · #{d.keep.transaction_id} {d.keep.account} (écriture n° {d.keep.entry_id}) ↔ #{d.drop.transaction_id} {d.drop.account} (écriture n° {d.drop.entry_id})</span>
+                <span className="spacer" />
+                <button type="button" className="small primary" onClick={() => setAction({ kind: 'merge', tx: { id: d.drop.transaction_id, booked_on: d.drop.booked_on, amount_cents: d.drop.amount_cents, counterparty: d.drop.account, description: null } as BankTx })}>Fusionner…</button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
       <div className="stats compact">
         <Stat label="Jokers utilisés ce mois" tone={jk && jk.used >= jk.limit ? 'bad' : 'info'}>{jk ? `${jk.used} / ${jk.limit}` : '…'}</Stat>
       </div>

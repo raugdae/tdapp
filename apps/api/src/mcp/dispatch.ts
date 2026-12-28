@@ -29,6 +29,7 @@ const ALLOWED: [string, RegExp][] = ([
   ['POST', '/api/planned-payments'],
   ['GET', '/api/bank-transactions'], ['GET', `/api/bank-transactions/${ID}`], ['POST', `/api/bank-transactions/${ID}/book`], ['POST', `/api/bank-transactions/${ID}/joker`],
   ['POST', `/api/bank-transactions/${ID}/unbook`], ['POST', `/api/bank-transactions/${ID}/link-roundup`],
+  ['GET', '/api/bank/transfer-duplicates'], ['POST', `/api/bank-transactions/${ID}/merge-transfer`],
   ['POST', '/api/bank/reconcile'],
   ['GET', '/api/receipts'], ['GET', `/api/receipts/${ID}`], ['POST', '/api/receipts'], ['DELETE', `/api/receipts/${ID}`], ['POST', '/api/receipt-items'],
   ['GET', '/api/questions'], ['PATCH', `/api/questions/${ID}`],

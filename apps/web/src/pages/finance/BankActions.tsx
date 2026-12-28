@@ -17,6 +17,7 @@ interface Preview {
   undone?: EntryView | EntryView[]; new_entry?: EntryView | null;
   purchase?: { id: number; booked_on: string; amount_cents: number; counterparty: string | null; purchased_at: string | null };
   net_purchase_cents?: number; released_receipts?: { id: number; merchant: string }[];
+  reversed?: EntryView; kept?: EntryView;
 }
 
 function EntryTable({ e, title }: { e: EntryView; title: string }) {
@@ -46,8 +47,17 @@ function EntryTable({ e, title }: { e: EntryView; title: string }) {
  * Annuler un rapprochement (unbook) ou rattacher un arrondi à son achat (link) : aperçu calculé par le serveur
  * (même chemin que l'écriture, rien d'écrit), puis confirmation.
  */
-export function BankActionModal({ tx, action, onClose, onDone }: { tx: BankTx; action: 'unbook' | 'link'; onClose: () => void; onDone: () => void }) {
-  const path = `/api/bank-transactions/${tx.id}/${action === 'unbook' ? 'unbook' : 'link-roundup'}`;
+export type BankAction = 'unbook' | 'link' | 'merge';
+const PATHS: Record<BankAction, string> = { unbook: 'unbook', link: 'link-roundup', merge: 'merge-transfer' };
+const TITLES: Record<BankAction, (t: BankTx) => string> = {
+  unbook: (t) => `Annuler le rapprochement – ${fmtMoney(t.amount_cents)}`,
+  link: (t) => `Rattacher l’arrondi de ${fmtMoney(t.amount_cents)} à son achat`,
+  merge: (t) => `Fusionner le virement interne de ${fmtMoney(Math.abs(t.amount_cents))}`,
+};
+const DONE: Record<BankAction, string> = { unbook: 'Rapprochement annulé', link: 'Arrondi rattaché à son achat', merge: 'Virement fusionné : une seule écriture' };
+
+export function BankActionModal({ tx, action, onClose, onDone }: { tx: BankTx; action: BankAction; onClose: () => void; onDone: () => void }) {
+  const path = `/api/bank-transactions/${tx.id}/${PATHS[action]}`;
   const [purchaseId, setPurchaseId] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,7 +77,7 @@ export function BankActionModal({ tx, action, onClose, onDone }: { tx: BankTx; a
     setBusy(true);
     try {
       await api.post(path, body(false));
-      toast(action === 'unbook' ? 'Rapprochement annulé' : 'Arrondi rattaché à son achat');
+      toast(DONE[action]);
       onDone();
       onClose();
     } catch (e) {
@@ -78,7 +88,7 @@ export function BankActionModal({ tx, action, onClose, onDone }: { tx: BankTx; a
 
   const undone = preview?.undone ? (Array.isArray(preview.undone) ? preview.undone : [preview.undone]) : [];
   return (
-    <Modal title={action === 'unbook' ? `Annuler le rapprochement – ${fmtMoney(tx.amount_cents)}` : `Rattacher l’arrondi de ${fmtMoney(tx.amount_cents)} à son achat`} onClose={onClose} wide>
+    <Modal title={TITLES[action](tx)} onClose={onClose} wide>
       <div className="form">
         <p className="muted">{fmtDate(tx.booked_on)} · {tx.counterparty} {tx.description && <span className="pre small-text">{`\n${tx.description}`}</span>}</p>
         {action === 'link' && (
@@ -96,6 +106,8 @@ export function BankActionModal({ tx, action, onClose, onDone }: { tx: BankTx; a
                 {preview.net_purchase_cents !== undefined && <> · net <Money cents={-preview.net_purchase_cents} /></>}</p>
             )}
             {undone.map((e) => <EntryTable key={e.entry_id} e={e} title="Contre-passée" />)}
+            {preview.reversed && <EntryTable e={preview.reversed} title="Contre-passée (doublon)" />}
+            {preview.kept && <EntryTable e={preview.kept} title="Conservée pour les deux jambes" />}
             {preview.new_entry && <EntryTable e={preview.new_entry} title="Nouvelle écriture" />}
             {!!preview.released_receipts?.length && <p className="small-text">Tickets libérés : {preview.released_receipts.map((r) => r.merchant).join(', ')}</p>}
             <p className="muted small-text">Rien n’est encore écrit. {preview.note}</p>
@@ -105,8 +117,8 @@ export function BankActionModal({ tx, action, onClose, onDone }: { tx: BankTx; a
         <div className="form-actions">
           <span className="spacer" />
           <button type="button" onClick={onClose} disabled={busy && !!preview}>Annuler</button>
-          <button type="button" className={action === 'unbook' ? 'danger' : 'primary'} disabled={busy || !preview} onClick={() => void confirm()}>
-            {action === 'unbook' ? 'Confirmer l’annulation' : 'Confirmer le rattachement'}
+          <button type="button" className={action === 'link' ? 'primary' : 'danger'} disabled={busy || !preview} onClick={() => void confirm()}>
+            {action === 'unbook' ? 'Confirmer l’annulation' : action === 'merge' ? 'Confirmer la fusion' : 'Confirmer le rattachement'}
           </button>
         </div>
       </div>

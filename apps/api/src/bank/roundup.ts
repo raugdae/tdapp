@@ -302,7 +302,10 @@ export function unbookTransaction(db: DB, id: number, opt: { dryRun?: boolean } 
       } else deleteDraft(db, entryId);
       db.prepare("UPDATE bank_transactions SET entry_id = NULL, suggestion = NULL, status = CASE WHEN status = 'joker' THEN 'joker' ELSE 'unmatched' END WHERE id = ?").run(id);
       for (const s of shared) {
-        db.prepare("UPDATE bank_transactions SET entry_id = NULL, status = 'ignored', note = ? WHERE id = ?").run(`Arrondi de l’achat #${id} : comptabilisé avec lui`, s);
+        const isRoundupLine = db.prepare('SELECT 1 FROM bank_transactions WHERE id = ? AND roundup_of = ?').get(s, id);
+        if (isRoundupLine) db.prepare("UPDATE bank_transactions SET entry_id = NULL, status = 'ignored', note = ? WHERE id = ?").run(`Arrondi de l’achat #${id} : comptabilisé avec lui`, s);
+        // Autre jambe d'un virement interne : elle aussi repasse « à traiter »
+        else db.prepare("UPDATE bank_transactions SET entry_id = NULL, status = CASE WHEN status = 'joker' THEN 'joker' ELSE 'unmatched' END WHERE id = ?").run(s);
       }
       db.prepare('UPDATE receipts SET bank_tx_id = NULL WHERE bank_tx_id = ?').run(id);
       const result = {

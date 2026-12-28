@@ -724,6 +724,22 @@ export const TOOLS: ToolDef[] = [
     run: async (c, a) => confirmNote(compact(await callApi<Json>(c, 'POST', `/api/bank-transactions/${Number(a.transaction_id)}/unbook`, { dry_run: a.confirmed !== true })) as Json),
   },
   {
+    name: 'list_duplicate_transfers',
+    title: 'Contrôler les virements internes en double',
+    description: 'Liste les virements entre tes propres comptes (courant, épargne, paiement…) comptabilisés deux fois : chaque jambe (une par relevé camt) a sa propre écriture au lieu d’une seule. Pour chaque paire : la jambe dont l’écriture est gardée (la plus ancienne) et celle à fusionner (merge_transfer_leg). Lecture seule.',
+    inputSchema: obj({}),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c) => compact(await callApi(c, 'GET', '/api/bank/transfer-duplicates')),
+  },
+  {
+    name: 'merge_transfer_leg',
+    title: 'Fusionner un virement interne compté deux fois',
+    description: `Virement interne comptabilisé deux fois : contre-passe l’écriture propre à cette jambe (à sa date, rien n’est supprimé) et rattache la jambe à l’écriture de l’autre jambe (mêmes comptes, montant opposé, même date). transaction_id = la jambe « drop » de list_duplicate_transfers. ${CONFIRM}`,
+    inputSchema: obj({ transaction_id: int('Jambe dont l’écriture en double est annulée'), confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' } }, ['transaction_id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => confirmNote(compact(await callApi<Json>(c, 'POST', `/api/bank-transactions/${Number(a.transaction_id)}/merge-transfer`, { dry_run: a.confirmed !== true })) as Json),
+  },
+  {
     name: 'link_roundup',
     title: 'Rattacher un arrondi à son achat',
     description: `Épargne par arrondi : rattache un crédit d’arrondi (« Crédit issu de l’épargne par arrondi ») à l’achat carte qu’il arrondit — même commerçant, même date ET heure d’achat, sur le compte débité cité par la banque (jamais un autre compte). Si l’arrondi avait été comptabilisé seul (virement), cette écriture est contre-passée ; l’achat déjà comptabilisé au brut est recomptabilisé au net + épargne. Un arrondi ne se comptabilise JAMAIS avec book_transaction. purchase_id seulement si plusieurs achats correspondent (l’outil les liste). ${CONFIRM}`,
