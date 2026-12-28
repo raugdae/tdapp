@@ -147,6 +147,14 @@ export function envelopeSummary(db: DB, month: string, jokerLimit: number) {
       liabilities_cents: liabilities,
       /** Patrimoine net : actifs − dettes */
       net_worth_cents: assets - liabilities,
+      /** Avoirs et dettes par compte (soldes non nuls) : banque, autres actifs, dettes — leur somme donne le patrimoine net */
+      holdings: bal
+        .filter((a) => (a.type === 'asset' || a.type === 'liability') && Number(a.balance_cents) !== 0)
+        .map((a) => ({
+          account_id: Number(a.id), code: String(a.code), name: String(a.name),
+          group: a.type === 'liability' ? 'liability' : a.is_bank === 1 ? 'bank' : 'other',
+          balance_cents: Number(a.balance_cents),
+        })),
       /** Apports prévus ce mois encore à faire vers l'épargne et les réserves */
       to_fund_cents: savings.reduce((s, e) => s + e.to_fund_cents, 0),
       over_budget_count: budgets.filter((e) => e.state === 'over').length,

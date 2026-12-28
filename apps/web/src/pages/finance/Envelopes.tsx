@@ -5,6 +5,7 @@ import { Badge, Card, Empty, ErrorBox, Loading, Money, Progress, Stat } from '..
 import { FormModal, opts, type FieldDef } from '../../components/Form';
 import { Modal } from '../../components/Modal';
 import { Donut, type DonutItem } from '../../components/Donut';
+import { Holdings } from '../../components/Holdings';
 import { fmtDate, fmtMoney, fmtMonth, shiftMonth, thisMonth } from '../../format';
 
 export const ENVELOPE_KINDS: [string, string][] = [['spending', 'Dépenses courantes'], ['bill', 'Factures'], ['reserve', 'Réserve'], ['savings', 'Épargne']];
@@ -61,6 +62,10 @@ export function EnvelopesTab() {
             <Stat label="Jokers" tone={sum.data.jokers.used >= sum.data.jokers.limit ? 'bad' : undefined}>{sum.data.jokers.used} / {sum.data.jokers.limit}</Stat>
           </div>
           <SpendingCard sum={sum.data} month={month} />
+          <Card>
+            <h2>Avoirs par compte <span className="muted small-text">à fin {fmtMonth(month)}</span></h2>
+            <Holdings items={t.holdings ?? []} netWorth={t.net_worth_cents} />
+          </Card>
           {!sum.data.envelopes.length && <Empty>Aucune enveloppe. Créez-en une pour commencer.</Empty>}
           <div className="grid cards">
             {sum.data.envelopes.map((e) => (

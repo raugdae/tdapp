@@ -161,6 +161,12 @@ textarea { resize: vertical; }
 .figures dt { color: var(--muted); }
 .figures dd { margin: 0; text-align: right; font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .figures dd.neg { color: var(--danger); }
+.figures.holdings .group { color: var(--text); font-weight: 600; margin-top: .35rem; }
+.figures.holdings dd.group { font-size: 1rem; }
+.figures.holdings .sub { font-size: .9rem; font-weight: 400; }
+.figures.holdings dt.sub { padding-left: .9rem; }
+.figures.holdings .total { border-top: 1px solid var(--border); padding-top: .35rem; }
+.figures.holdings dd.neg { color: var(--danger); }
 .stat { min-width: 0; }
 .stat-value { overflow-wrap: anywhere; }
 .stat-sub { font-size: .8rem; font-weight: 400; color: var(--muted); white-space: nowrap; }

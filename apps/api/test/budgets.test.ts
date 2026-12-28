@@ -121,6 +121,13 @@ describe('Enveloppes en budget mensuel', () => {
     assert.equal(t.other_assets_cents, CHF(3500));
     assert.equal(t.liabilities_cents, CHF(80));
     assert.equal(t.net_worth_cents, CHF(10000 + 3500 - 80));
+    // Répartition par compte : banque, autres actifs, dettes ; la somme signée redonne le patrimoine net
+    const byGroup = (g: string) => t.holdings.filter((h) => h.group === g).map((h) => h.balance_cents);
+    assert.deepEqual(byGroup('other'), [CHF(3500)]);
+    assert.deepEqual(byGroup('liability'), [CHF(80)]);
+    assert.equal(byGroup('bank').reduce((s, v) => s + v, 0), t.bank_balance_cents);
+    assert.equal(t.holdings.reduce((s, h) => s + (h.group === 'liability' ? -h.balance_cents : h.balance_cents), 0), t.net_worth_cents);
+    assert.ok(t.holdings.every((h) => h.balance_cents !== 0), 'comptes à zéro omis');
     void bank;
     db.close();
   });

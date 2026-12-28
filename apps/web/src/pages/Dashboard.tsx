@@ -3,6 +3,7 @@ import { useFetch, attempt } from '../hooks';
 import { useAuth } from '../auth';
 import { Badge, Card, Empty, ErrorBox, Loading, Money, PageHeader, Progress, Stat } from '../components/ui';
 import { fmtDate } from '../format';
+import { Holdings } from '../components/Holdings';
 import { Link } from '../router';
 
 export function DashboardPage() {
@@ -58,8 +59,9 @@ export function DashboardPage() {
             <dt>Reste à dépenser ce mois</dt><dd><Money cents={f.remaining_month_cents} /></dd>
             <dt>Réserves et épargne</dt><dd><Money cents={f.reserves_cents} /></dd>
             <dt>Libre</dt><dd className={f.free_cents < 0 ? 'neg' : ''}><Money cents={f.free_cents} /></dd>
-            <dt>Patrimoine net</dt><dd><Money cents={f.net_worth_cents} /></dd>
           </dl>
+          <h3>Avoirs par compte</h3>
+          <Holdings items={f.holdings ?? []} netWorth={f.net_worth_cents} />
           {f.budget_month_cents > 0 && (
             <div className="budget-line">
               <Progress value={f.budget_spent_month_cents / f.budget_month_cents} label="Budget du mois consommé"

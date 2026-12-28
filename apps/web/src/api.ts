@@ -162,6 +162,7 @@ export interface EnvelopeMovements {
   envelope: { id: number; name: string; kind: string }; month: string; items: EnvelopeMovement[];
   total_spent_cents: number; total_contributed_cents: number;
 }
+export interface Holding { account_id: number; code: string; name: string; group: 'bank' | 'other' | 'liability'; balance_cents: number }
 export interface Jokers { used: number; limit: number }
 export interface EnvelopeSummary {
   month: string; envelopes: EnvelopeStatus[]; jokers: Jokers;
@@ -170,6 +171,8 @@ export interface EnvelopeSummary {
     reserves_cents: number; free_cents: number; over_budget_count: number; to_fund_cents: number;
     /** Actifs hors banque (titres, impôt anticipé…), dettes, patrimoine net = actifs − dettes */
     other_assets_cents: number; liabilities_cents: number; net_worth_cents: number;
+    /** Avoirs et dettes par compte (soldes non nuls) */
+    holdings: Holding[];
     spent_month_cents: number; unassigned_spent_month_cents: number;
   };
 }
