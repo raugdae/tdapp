@@ -10,6 +10,9 @@ import { fmtDate, fmtMoney, fmtMonth, shiftMonth, thisMonth } from '../../format
 
 export const ENVELOPE_KINDS: [string, string][] = [['spending', 'Dépenses courantes'], ['bill', 'Factures'], ['reserve', 'Réserve'], ['savings', 'Épargne']];
 const kindLabel = (k: string) => ENVELOPE_KINDS.find(([v]) => v === k)?.[1] ?? k;
+/** Onglets des enveloppes : « Tout » puis un onglet par type (pluriel), seulement s'il contient des enveloppes */
+const TABS: [string, string][] = [['all', 'Tout'], ['spending', 'Dépenses courantes'], ['bill', 'Factures'], ['reserve', 'Réserves'], ['savings', 'Épargne']];
+const TAB_KEY = 'tdapp.envelopes.tab';
 
 export function EnvelopesTab() {
   const [month, setMonth] = useState(thisMonth());
@@ -19,6 +22,8 @@ export function EnvelopesTab() {
   const [funding, setFunding] = useState<EnvelopeStatus | null>(null);
   const [editing, setEditing] = useState<Envelope | 'new' | null>(null);
   const [detail, setDetail] = useState<EnvelopeStatus | null>(null);
+  const [tab, setTabState] = useState(() => localStorage.getItem(TAB_KEY) ?? 'all');
+  const setTab = (t: string) => { setTabState(t); localStorage.setItem(TAB_KEY, t); };
 
   const reloadAll = () => { sum.reload(); all.reload(); };
   const t = sum.data?.totals;
@@ -67,8 +72,23 @@ export function EnvelopesTab() {
             <Holdings items={t.holdings ?? []} netWorth={t.net_worth_cents} />
           </Card>
           {!sum.data.envelopes.length && <Empty>Aucune enveloppe. Créez-en une pour commencer.</Empty>}
-          <div className="grid cards">
-            {sum.data.envelopes.map((e) => (
+          {sum.data.envelopes.length > 0 && (() => {
+            const counts = new Map<string, number>();
+            for (const e of sum.data.envelopes) counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1);
+            const tabs = TABS.filter(([k]) => k === 'all' || counts.has(k));
+            const cur = tabs.some(([k]) => k === tab) ? tab : 'all'; // onglet mémorisé devenu vide → Tout
+            return (
+              <div className="subtabs" role="tablist" aria-label="Types d’enveloppes">
+                {tabs.map(([k, label]) => (
+                  <button key={k} type="button" role="tab" aria-selected={cur === k} className={cur === k ? 'active' : ''} onClick={() => setTab(k)}>
+                    {label} <span className="tab-count">{k === 'all' ? sum.data!.envelopes.length : counts.get(k)}</span>
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+          <div className="grid cards envelopes">
+            {sum.data.envelopes.filter((e) => tab === 'all' || e.kind === tab || !sum.data!.envelopes.some((x) => x.kind === tab)).map((e) => (
               <EnvelopeCard key={e.id} e={e}
                 onOpen={() => setDetail(e)}
                 onEdit={() => { const row = all.items.find((x) => x.id === e.id); if (row) setEditing(row); }}
@@ -166,6 +186,7 @@ function EnvelopeCard({ e, onOpen, onEdit, onDeposit }: { e: EnvelopeStatus; onO
         </div>
         <button type="button" className="small" onClick={onEdit}>Modifier</button>
       </div>
+      <div className="envelope-body">
       {budget ? (
         <>
           <dl className="defs">
@@ -204,6 +225,7 @@ function EnvelopeCard({ e, onOpen, onEdit, onDeposit }: { e: EnvelopeStatus; onO
           ))}
         </ul>
       )}
+      </div>
       <div className="card-foot">
         <button type="button" className="small" onClick={onOpen}>Détail des dépenses</button>
         {!budget && <button type="button" className={e.to_fund_cents > 0 ? 'small primary' : 'small'} onClick={onDeposit}>Approvisionner</button>}

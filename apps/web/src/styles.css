@@ -1,6 +1,7 @@
 :root {
-  --bg: #f4f6f4; --surface: #ffffff; --surface-2: #eef2ef; --text: #1b2421; --muted: #5a6762;
-  --border: #d5ddd8; --primary: #2f6f62; --primary-text: #ffffff; --primary-soft: #dcebe6;
+  /* Thème bleu sombre : clair = surfaces bleu-gris, accent bleu marine */
+  --bg: #eef2f8; --surface: #ffffff; --surface-2: #e7edf6; --text: #131d2e; --muted: #55627a;
+  --border: #cfd8e6; --primary: #1d3b6e; --primary-text: #ffffff; --primary-soft: #dbe5f5;
   --danger: #b3261e; --warn: #8a5a00; --ok: #1f7a46; --info: #1f5f99;
   --warn-bg: #fdf0d5; --ok-bg: #dff3e6; --bad-bg: #fbe2df; --info-bg: #dcebf8;
   --radius: 10px; --shadow: 0 1px 2px rgba(0,0,0,.06), 0 2px 8px rgba(0,0,0,.04);
@@ -9,10 +10,11 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #101614; --surface: #19211e; --surface-2: #212b27; --text: #e6ece9; --muted: #9aa8a2;
-    --border: #2f3b36; --primary: #5fb5a2; --primary-text: #0b1512; --primary-soft: #1f3a33;
+    /* Sombre : bleu nuit, accent bleu clair */
+    --bg: #0a1120; --surface: #111a2c; --surface-2: #18233a; --text: #e3e9f4; --muted: #95a3bb;
+    --border: #25324b; --primary: #7aa7f0; --primary-text: #08111f; --primary-soft: #1b2c4b;
     --danger: #ff8a80; --warn: #f2c066; --ok: #6fd69b; --info: #8cc4f5;
-    --warn-bg: #3a2e12; --ok-bg: #16301f; --bad-bg: #3d1d1a; --info-bg: #14283a;
+    --warn-bg: #3a2e12; --ok-bg: #132c22; --bad-bg: #3d1d1a; --info-bg: #142640;
     --shadow: none;
   }
 }
@@ -179,6 +181,12 @@ textarea { resize: vertical; }
 .subtabs { display: flex; gap: .25rem; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
 .subtabs a { padding: .6rem .9rem; text-decoration: none; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; }
 .subtabs a.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 700; }
+/* Onglets internes à une page (boutons) : même apparence que les sous-onglets */
+.subtabs button { background: none; border: 0; border-radius: 0; box-shadow: none; padding: .6rem .9rem; color: var(--muted); white-space: nowrap; border-bottom: 3px solid transparent; font: inherit; cursor: pointer; }
+.subtabs button:hover { color: var(--text); }
+.subtabs button.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 700; }
+.tab-count { display: inline-block; min-width: 1.4em; padding: 0 .35em; margin-left: .25rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: .75rem; font-weight: 600; text-align: center; }
+.subtabs button.active .tab-count { background: var(--primary-soft); color: var(--primary); }
 .progress { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
 .progress-bar { height: 100%; background: var(--primary); border-radius: 999px; }
 .progress.warn .progress-bar { background: var(--warn); }
@@ -187,6 +195,11 @@ textarea { resize: vertical; }
 .envelope.over { border-color: var(--danger); }
 .envelope.warn { border-color: var(--warn); }
 .envelope .defs { margin-bottom: .5rem; }
+/* Cartes d'enveloppes : un peu plus grandes, toutes de la même hauteur ; le détail défile à l'intérieur */
+.grid.cards.envelopes { grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: stretch; margin-top: 1rem; }
+.envelope { height: 23rem; padding: 1.15rem; }
+.envelope-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--border) transparent; padding-right: .35rem; display: flex; flex-direction: column; gap: .5rem; }
+.envelope .card-foot { margin-top: auto; padding-top: .5rem; border-top: 1px solid var(--border); }
 .envelope-title { font: inherit; display: inline-flex; align-items: center; gap: .35rem; }
 
 /* ---- Tâches */

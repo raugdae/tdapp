@@ -1,6 +1,6 @@
 // Service worker minimal : met en cache uniquement le shell applicatif et les assets statiques.
 // Les appels /api/* ne sont JAMAIS mis en cache ni interceptés.
-const CACHE = 'tdapp-shell-v3';
+const CACHE = 'tdapp-shell-v4';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
