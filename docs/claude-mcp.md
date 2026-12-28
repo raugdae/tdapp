@@ -26,7 +26,7 @@ Révocation : TDApp → **Paramètres → Claude (connecteur MCP) → Déconnect
 | `list_availability`, `save_availability`, `delete_availability` | créneaux de rangement (récurrents, ponctuels) et indisponibilités (absences, vacances), replanification automatique |
 | `pin_block` | verrouiller, déplacer ou réserver un bloc de l’agenda : il ne bougera plus |
 | `list_projects`, `save_project` | projets de rangement et leurs étapes estimées (ajoutées dans l’ordre, puis planifiées) |
-| `plan_payment`, `get_envelopes`, `save_envelope` | paiements planifiés, budget du mois, création d’enveloppes (avec l’accord de l’utilisateur) |
+| `plan_payment`, `get_envelopes`, `save_envelope` | paiements planifiés, budgets du mois (épargne approvisionnée à la main), patrimoine net, détail des dépenses d’une enveloppe, création d’enveloppes (avec l’accord de l’utilisateur) |
 | `list_transactions_to_process`, `book_transaction`, `add_receipt` | rapprochement bancaire, tickets ventilés |
 | `use_joker` | joker (max 2/mois, contrôlé par le serveur ; uniquement sur demande explicite) |
 | `list_open_questions`, `answer_question` | questions en suspens |

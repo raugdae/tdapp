@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { api, type Account, type Envelope, type EnvelopeStatus, type EnvelopeSummary } from '../../api';
+import { api, type Account, type Envelope, type EnvelopeMovements, type EnvelopeStatus, type EnvelopeSummary } from '../../api';
 import { useFetch, useList } from '../../hooks';
 import { Badge, Card, Empty, ErrorBox, Loading, Money, Progress, Stat } from '../../components/ui';
 import { FormModal, opts, type FieldDef } from '../../components/Form';
+import { Modal } from '../../components/Modal';
 import { Donut, type DonutItem } from '../../components/Donut';
 import { fmtDate, fmtMoney, fmtMonth, shiftMonth, thisMonth } from '../../format';
 
@@ -16,6 +17,7 @@ export function EnvelopesTab() {
   const accounts = useList<Account>('accounts', { type: 'expense', archived: 'false' });
   const [funding, setFunding] = useState<EnvelopeStatus | null>(null);
   const [editing, setEditing] = useState<Envelope | 'new' | null>(null);
+  const [detail, setDetail] = useState<EnvelopeStatus | null>(null);
 
   const reloadAll = () => { sum.reload(); all.reload(); };
   const t = sum.data?.totals;
@@ -24,7 +26,7 @@ export function EnvelopesTab() {
   const fields: FieldDef[] = [
     { name: 'name', label: 'Nom', type: 'text', required: true, maxLength: 80 },
     { name: 'kind', label: 'Type', type: 'select', required: true, options: opts(ENVELOPE_KINDS) },
-    { name: 'monthly_cents', label: 'Montant mensuel', type: 'money' },
+    { name: 'monthly_cents', label: 'Montant mensuel', type: 'money', hint: 'Dépenses et factures : budget à ne pas dépasser chaque mois. Épargne et réserve : apport prévu chaque mois (à faire à la main, le solde est reporté).' },
     { name: 'target_cents', label: 'Objectif', type: 'money', nullable: true },
     { name: 'expense_account_id', label: 'Compte de charge', type: 'select', numeric: true, nullable: true, options: accounts.items.map((a) => ({ value: String(a.id), label: `${a.code} ${a.name}` })) },
     { name: 'color', label: 'Couleur', type: 'color', nullable: true },
@@ -48,49 +50,24 @@ export function EnvelopesTab() {
       {sum.loading && !sum.data && <Loading />}
       {sum.data && t && (
         <>
-          <div className="stats">
+          <div className="stats grid-3">
             <Stat label="Solde bancaire"><Money cents={t.bank_balance_cents} /></Stat>
-            <Stat label="Réparti (enveloppes)"><Money cents={t.envelopes_available_cents} /></Stat>
-            <Stat label="À répartir" tone={t.to_assign_cents < 0 ? 'bad' : 'ok'}><Money cents={t.to_assign_cents} /></Stat>
-            <Stat label="Apports nécessaires" tone={t.funding_needed_cents > 0 ? 'warn' : undefined}><Money cents={t.funding_needed_cents} /></Stat>
+            <Stat label="Dépensé / budget" tone={t.over_budget_count ? 'bad' : undefined}>
+              <Money cents={t.budget_spent_month_cents} /> <span className="stat-sub">/ <Money cents={t.budget_month_cents} /></span>
+            </Stat>
+            <Stat label="Reste à dépenser"><Money cents={t.remaining_month_cents} /></Stat>
+            <Stat label="Réserves et épargne"><Money cents={t.reserves_cents} /></Stat>
+            <Stat label="Libre" tone={t.free_cents < 0 ? 'bad' : 'ok'}><Money cents={t.free_cents} /></Stat>
             <Stat label="Jokers" tone={sum.data.jokers.used >= sum.data.jokers.limit ? 'bad' : undefined}>{sum.data.jokers.used} / {sum.data.jokers.limit}</Stat>
           </div>
           <SpendingCard sum={sum.data} month={month} />
           {!sum.data.envelopes.length && <Empty>Aucune enveloppe. Créez-en une pour commencer.</Empty>}
           <div className="grid cards">
             {sum.data.envelopes.map((e) => (
-              <Card key={e.id} className={`envelope${e.funding_needed_cents > 0 ? ' needs' : ''}`}>
-                <div className="card-head">
-                  <div>
-                    <h2><span className="dot" ref={(el) => { if (el && e.color) el.style.background = e.color; }} aria-hidden="true" /> {e.name}</h2>
-                    <Badge>{kindLabel(e.kind)}</Badge>
-                  </div>
-                  <button type="button" className="small" onClick={() => { const row = all.items.find((x) => x.id === e.id); if (row) setEditing(row); }}>Modifier</button>
-                </div>
-                <dl className="defs">
-                  <dt>Disponible</dt><dd><Money cents={e.available_cents} /></dd>
-                  <dt>Dépensé ce mois</dt><dd><Money cents={e.spent_month_cents} /></dd>
-                  <dt>Apporté ce mois</dt><dd><Money cents={e.allocated_month_cents} /> <span className="muted">/ {<Money cents={e.monthly_cents} />}</span></dd>
-                  <dt>À venir</dt><dd><Money cents={e.upcoming_cents} /></dd>
-                </dl>
-                {e.upcoming.length > 0 && (
-                  <ul className="plain-list small-text">
-                    {e.upcoming.map((p) => (
-                      <li key={p.id} className="row"><span>{fmtDate(p.due_on)} · {p.title}</span><span className="spacer" /><Money cents={p.amount_cents} /></li>
-                    ))}
-                  </ul>
-                )}
-                {e.progress !== null && (
-                  <div>
-                    <Progress value={e.progress} label={`Objectif ${e.name}`} />
-                    <small className="muted">{Math.round(e.progress * 100)} % de <Money cents={e.target_cents} /></small>
-                  </div>
-                )}
-                {e.funding_needed_cents > 0 && (
-                  <p className="callout">Apport nécessaire : <strong><Money cents={e.funding_needed_cents} /></strong></p>
-                )}
-                <div className="card-foot"><button type="button" className="small primary" onClick={() => setFunding(e)}>Apporter des fonds</button></div>
-              </Card>
+              <EnvelopeCard key={e.id} e={e}
+                onOpen={() => setDetail(e)}
+                onEdit={() => { const row = all.items.find((x) => x.id === e.id); if (row) setEditing(row); }}
+                onDeposit={() => setFunding(e)} />
             ))}
           </div>
         </>
@@ -107,15 +84,17 @@ export function EnvelopesTab() {
         </details>
       )}
 
+      {detail && <MovementsModal envelope={detail} month={month} onClose={() => setDetail(null)} />}
       {funding && (
         <FormModal
-          title={`Apporter des fonds — ${funding.name}`}
+          title={`Approvisionner — ${funding.name}`}
+          intro={`Apport de ${fmtMonth(month)} vers cette enveloppe. Le solde est reporté d’un mois à l’autre.`}
           fields={[
-            { name: 'amount_cents', label: 'Montant', type: 'money', required: true, hint: 'Négatif pour retirer des fonds' },
+            { name: 'amount_cents', label: 'Montant', type: 'money', required: true, hint: 'Négatif pour un retrait' },
             { name: 'note', label: 'Note', type: 'text', maxLength: 200 },
           ]}
-          defaults={{ amount_cents: funding.funding_needed_cents || undefined }}
-          submitLabel="Apporter"
+          defaults={{ amount_cents: funding.to_fund_cents || funding.monthly_cents }}
+          submitLabel="Enregistrer"
           onSave={async (p) => {
             await api.post('/api/envelope-allocations', { envelope_id: funding.id, month, ...p });
             sum.reload();
@@ -161,5 +140,107 @@ function SpendingCard({ sum, month }: { sum: EnvelopeSummary; month: string }) {
         ? <Donut items={items} centerLabel="dépensé" ariaLabel={`Dépenses de ${fmtMonth(month)} par enveloppe : ${items.map((i) => `${i.label} ${fmtMoney(i.cents)}`).join(', ')}`} />
         : <Empty>Aucune dépense comptabilisée ce mois-ci.</Empty>}
     </Card>
+  );
+}
+
+function EnvelopeCard({ e, onOpen, onEdit, onDeposit }: { e: EnvelopeStatus; onOpen: () => void; onEdit: () => void; onDeposit: () => void }) {
+  const budget = e.mode === 'budget';
+  return (
+    <Card className={`envelope ${e.state}`}>
+      <div className="card-head">
+        <div>
+          <h2>
+            <button type="button" className="link envelope-title" onClick={onOpen} title="Voir les dépenses du mois">
+              <span className="dot" ref={(el) => { if (el && e.color) el.style.background = e.color; }} aria-hidden="true" /> {e.name}
+            </button>
+          </h2>
+          <Badge>{kindLabel(e.kind)}</Badge>
+          {e.state === 'over' && <> <Badge tone="bad">Dépassé</Badge></>}
+          {e.state === 'warn' && <> <Badge tone="warn">{budget ? 'Proche du plafond' : 'Paiements > solde'}</Badge></>}
+          {e.to_fund_cents > 0 && <> <Badge tone="info">À approvisionner</Badge></>}
+        </div>
+        <button type="button" className="small" onClick={onEdit}>Modifier</button>
+      </div>
+      {budget ? (
+        <>
+          <dl className="defs">
+            <dt>Budget du mois</dt><dd><Money cents={e.budget_month_cents} /></dd>
+            <dt>Dépensé</dt><dd><Money cents={e.spent_month_cents} /></dd>
+            <dt>{e.available_cents < 0 ? 'Dépassement' : 'Reste'}</dt>
+            <dd className={e.available_cents < 0 ? 'neg' : ''}><Money cents={Math.abs(e.available_cents)} /></dd>
+            {e.upcoming_cents > 0 && <><dt>Prévu ce mois</dt><dd><Money cents={e.upcoming_cents} /></dd></>}
+          </dl>
+          {e.budget_month_cents > 0 && (
+            <Progress value={e.spent_month_cents / e.budget_month_cents} label={`Budget ${e.name}`}
+              tone={e.state === 'over' ? 'bad' : e.state === 'warn' ? 'warn' : undefined} />
+          )}
+        </>
+      ) : (
+        <>
+          <dl className="defs">
+            <dt>Solde (report compris)</dt><dd><Money cents={e.available_cents} /></dd>
+            <dt>Approvisionné ce mois</dt><dd><Money cents={e.budget_month_cents} /></dd>
+            {e.to_fund_cents > 0 && <><dt>Reste à approvisionner</dt><dd><Money cents={e.to_fund_cents} /></dd></>}
+            <dt>Dépensé ce mois</dt><dd><Money cents={e.spent_month_cents} /></dd>
+            {e.upcoming_cents > 0 && <><dt>À venir</dt><dd><Money cents={e.upcoming_cents} /></dd></>}
+          </dl>
+          {e.progress !== null && (
+            <div>
+              <Progress value={e.progress} label={`Objectif ${e.name}`} />
+              <small className="muted">{Math.round(e.progress * 100)} % de <Money cents={e.target_cents} /></small>
+            </div>
+          )}
+        </>
+      )}
+      {e.upcoming.length > 0 && (
+        <ul className="plain-list small-text">
+          {e.upcoming.map((p) => (
+            <li key={p.id} className="row"><span>{fmtDate(p.due_on)} · {p.title}</span><span className="spacer" /><Money cents={p.amount_cents} /></li>
+          ))}
+        </ul>
+      )}
+      <div className="card-foot">
+        <button type="button" className="small" onClick={onOpen}>Détail des dépenses</button>
+        {!budget && <button type="button" className={e.to_fund_cents > 0 ? 'small primary' : 'small'} onClick={onDeposit}>Approvisionner</button>}
+      </div>
+    </Card>
+  );
+}
+
+/** Dépenses du mois d'une enveloppe : date, libellé de l'achat, montant (+ versements pour l'épargne). */
+function MovementsModal({ envelope, month, onClose }: { envelope: EnvelopeStatus; month: string; onClose: () => void }) {
+  const r = useFetch<EnvelopeMovements>(`/api/finance/envelopes/${envelope.id}/movements?month=${month}`);
+  const items = r.data?.items ?? [];
+  const hasContrib = items.some((i) => i.type === 'contribution');
+  return (
+    <Modal title={`${envelope.name} — ${fmtMonth(month)}`} onClose={onClose} wide>
+      <ErrorBox error={r.error} />
+      {r.loading && !r.data && <Loading />}
+      {r.data && !items.length && <Empty>Aucune dépense ce mois-ci.</Empty>}
+      {items.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Date</th><th>Libellé</th>{hasContrib && <th>Type</th>}<th className="num">Montant</th></tr></thead>
+            <tbody>
+              {items.map((i, k) => (
+                <tr key={`${i.entry_id}-${k}`}>
+                  <td className="nowrap">{fmtDate(i.date)}</td>
+                  <td>{i.label}<div className="muted small-text">{i.account}</div></td>
+                  {hasContrib && <td>{i.type === 'contribution' ? 'Versement' : 'Dépense'}</td>}
+                  <td className="num"><Money cents={i.amount_cents} /></td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <th colSpan={hasContrib ? 3 : 2}>Total dépensé{envelope.mode === 'budget' ? <> sur <Money cents={envelope.budget_month_cents} /></> : null}</th>
+                <th className="num"><Money cents={r.data!.total_spent_cents} /></th>
+              </tr>
+              {hasContrib && <tr><th colSpan={3}>Total versé</th><th className="num"><Money cents={r.data!.total_contributed_cents} /></th></tr>}
+            </tfoot>
+          </table>
+        </div>
+      )}
+    </Modal>
   );
 }

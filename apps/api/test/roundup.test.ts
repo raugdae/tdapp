@@ -157,7 +157,8 @@ describe('Épargne par arrondi', () => {
   test('enveloppes : l’épargne reçoit les arrondis, le grand livre épargne colle à la banque', async () => {
     const sum = (await c.get('/api/finance/envelopes?month=2026-12')).json;
     const env = sum.envelopes.find((e: any) => /arrondi/i.test(e.name));
-    assert.equal(env.allocated_month_cents, 265 + 190 + 250);
+    assert.equal(env.mode, 'saving');
+    assert.equal(env.budget_month_cents, 265 + 190 + 250, 'versements réels du mois (aucun mensuel automatique)');
     assert.equal(env.available_cents, 265 + 190 + 250);
     assert.equal(env.spent_month_cents, 0);
     // Solde comptable de l'épargne = ouverture + arrondis rapprochés via les achats (S3, S5 en attente ; S0 historique)

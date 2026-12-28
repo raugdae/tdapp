@@ -146,16 +146,30 @@ export interface PlannedPayment {
   due_on: string; recurrence: string | null; document_id: number | null; status: 'planned' | 'paid' | 'cancelled';
 }
 export interface EnvelopeStatus {
-  id: number; name: string; kind: Envelope['kind']; color: string | null; monthly_cents: number;
-  target_cents: number | null; allocated_month_cents: number; spent_month_cents: number; available_cents: number;
+  id: number; name: string; kind: Envelope['kind']; color: string | null;
+  /** budget : plafond mensuel sans report ; saving : approvisionnée à la main, solde reporté */
+  mode: 'budget' | 'saving'; monthly_cents: number; target_cents: number | null;
+  budget_month_cents: number; spent_month_cents: number; available_cents: number;
   upcoming_cents: number; upcoming: { id: number; title: string; amount_cents: number; due_on: string; recurrence: string | null }[];
-  funding_needed_cents: number; progress: number | null;
+  projected_month_cents: number; usage: number | null; state: 'ok' | 'warn' | 'over'; progress: number | null;
+  /** saving : apport prévu du mois encore à faire */
+  to_fund_cents: number;
+}
+export interface EnvelopeMovement {
+  entry_id: number; date: string; label: string; account: string; type: 'expense' | 'contribution'; amount_cents: number;
+}
+export interface EnvelopeMovements {
+  envelope: { id: number; name: string; kind: string }; month: string; items: EnvelopeMovement[];
+  total_spent_cents: number; total_contributed_cents: number;
 }
 export interface Jokers { used: number; limit: number }
 export interface EnvelopeSummary {
   month: string; envelopes: EnvelopeStatus[]; jokers: Jokers;
   totals: {
-    bank_balance_cents: number; envelopes_available_cents: number; to_assign_cents: number; funding_needed_cents: number;
+    bank_balance_cents: number; budget_month_cents: number; budget_spent_month_cents: number; remaining_month_cents: number;
+    reserves_cents: number; free_cents: number; over_budget_count: number; to_fund_cents: number;
+    /** Actifs hors banque (titres, impôt anticipé…), dettes, patrimoine net = actifs − dettes */
+    other_assets_cents: number; liabilities_cents: number; net_worth_cents: number;
     spent_month_cents: number; unassigned_spent_month_cents: number;
   };
 }
@@ -209,7 +223,8 @@ export interface Dashboard {
   payments_next_30d: PlannedPayment[];
   jokers: Jokers;
   finance: EnvelopeSummary['totals'];
-  envelopes_to_fund: { id: number; name: string; funding_needed_cents: number }[];
+  envelopes_watch: { id: number; name: string; state: 'warn' | 'over'; budget_cents: number; spent_cents: number; projected_cents: number }[];
+  envelopes_to_fund: { id: number; name: string; to_fund_cents: number }[];
 }
 export interface SessionInfo {
   id: number; auth_method: string; created_at: string; last_seen_at: string; ip: string | null; user_agent: string | null; current: boolean;

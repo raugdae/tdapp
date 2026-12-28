@@ -1,12 +1,12 @@
 import type { Router, Ctx } from '../http/core.ts';
-import { badRequest, conflict } from '../http/core.ts';
+import { badRequest, conflict, notFound } from '../http/core.ts';
 import { tx, type Row } from '../db/index.ts';
 import { audit } from '../audit.ts';
 import { parseId, getRow } from '../resources/crud.ts';
 import { bankTransactions } from '../resources/definitions.ts';
 import { coerceField } from '../resources/validate.ts';
 import { createEntry, updateDraft, postEntry, reverseEntry, deleteDraft, getEntry, balances, signedBalance } from './ledger.ts';
-import { envelopeSummary } from './envelopes.ts';
+import { envelopeSummary, envelopeMovements } from './envelopes.ts';
 import { todayLocal, monthOf, addDays } from '../util/dates.ts';
 
 function optDate(ctx: Ctx, name: string): string | undefined {
@@ -118,6 +118,20 @@ export function registerFinanceRoutes(r: Router): void {
     return envelopeSummary(ctx.db, String(coerceField('month', { type: 'month' }, m)), ctx.config.jokersPerMonth);
   });
 
+  /** Détail d'une enveloppe : dépenses du mois (date, libellé, montant) et versements pour l'épargne. */
+  r.get('/api/finance/envelopes/:id/movements', (ctx) => {
+    const id = parseId(ctx.params.id);
+    const env = ctx.db.prepare('SELECT id, name, kind FROM envelopes WHERE id = ?').get(id) as { id: number; name: string; kind: string } | undefined;
+    if (!env) throw notFound('Enveloppe introuvable');
+    const month = String(coerceField('month', { type: 'month' }, ctx.url.searchParams.get('month') ?? monthOf(todayLocal())));
+    const items = envelopeMovements(ctx.db, id, month);
+    return {
+      envelope: env, month, items,
+      total_spent_cents: items.filter((i) => i.type === 'expense').reduce((s, i) => s + i.amount_cents, 0),
+      total_contributed_cents: items.filter((i) => i.type === 'contribution').reduce((s, i) => s + i.amount_cents, 0),
+    };
+  });
+
   // ------------------------- Jokers (max N / mois) -------------------------
   r.post('/api/bank-transactions/:id/joker', async (ctx) => {
     const id = parseId(ctx.params.id);
@@ -176,7 +190,12 @@ export function registerFinanceRoutes(r: Router): void {
       payments_next_30d: db.prepare("SELECT * FROM planned_payments WHERE status = 'planned' AND due_on <= ? ORDER BY due_on").all(in30),
       jokers: env.jokers,
       finance: env.totals,
-      envelopes_to_fund: env.envelopes.filter((e) => e.funding_needed_cents > 0).map((e) => ({ id: e.id, name: e.name, funding_needed_cents: e.funding_needed_cents })),
+      // Budgets dépassés ou proches du plafond (≥ 90 %, ou dépassement prévu avec les paiements planifiés)
+      envelopes_watch: env.envelopes.filter((e) => e.mode === 'budget' && e.state !== 'ok')
+        .sort((a, b) => (b.state === 'over' ? 1 : 0) - (a.state === 'over' ? 1 : 0) || (b.usage ?? 0) - (a.usage ?? 0))
+        .map((e) => ({ id: e.id, name: e.name, state: e.state, budget_cents: e.budget_month_cents, spent_cents: e.spent_month_cents, projected_cents: e.projected_month_cents })),
+      // Épargne et réserves approvisionnées à la main : apport prévu du mois pas encore fait
+      envelopes_to_fund: env.envelopes.filter((e) => e.to_fund_cents > 0).map((e) => ({ id: e.id, name: e.name, to_fund_cents: e.to_fund_cents })),
     };
   });
 }

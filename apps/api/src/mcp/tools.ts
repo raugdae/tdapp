@@ -579,7 +579,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'plan_payment',
     title: 'Planifier un paiement',
-    description: 'Ajoute un paiement planifié (facture à payer, prime, loyer…), rattaché à une enveloppe : il entre dans le calcul des apports nécessaires et sera rapproché automatiquement quand le débit apparaîtra au relevé.',
+    description: 'Ajoute un paiement planifié (facture à payer, prime, loyer…), rattaché à une enveloppe : il entre dans le suivi de l’enveloppe (dépassement prévu, solde de réserve) et sera rapproché automatiquement quand le débit apparaîtra au relevé.',
     inputSchema: obj({
       title: str('Libellé'),
       amount_chf: num('Montant CHF'),
@@ -598,20 +598,30 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_envelopes',
     title: 'Enveloppes du mois',
-    description: 'Budget par enveloppes pour un mois : disponible, dépensé, paiements à venir, apport nécessaire, « à répartir », jokers utilisés.',
-    inputSchema: obj({ month: str('AAAA-MM (défaut mois courant)', { pattern: '^\\d{4}-\\d{2}$' }) }),
+    description: 'Budgets du mois. Dépenses et factures (mode budget) : plafond mensuel sans report, dépensé, reste (available, négatif = dépassement), state ok / warn (≥ 90 % ou dépassement prévu avec les paiements planifiés) / over. Épargne et réserve (mode saving) : approvisionnées à la main (pas d’ordre permanent), available = solde reporté de mois en mois, to_fund = apport mensuel prévu encore à faire. Totaux : reste à dépenser, réserves, argent libre, patrimoine net (net_worth : tous les actifs, titres compris, moins les dettes ; other_assets = actifs hors banque comme des actions bloquées, jamais comptés dans l’argent libre), jokers. Avec envelope : liste des dépenses de cette enveloppe pour le mois (date, libellé, montant).',
+    inputSchema: obj({
+      month: str('AAAA-MM (défaut mois courant)', { pattern: '^\\d{4}-\\d{2}$' }),
+      envelope: str('Nom (ou id) d’une enveloppe pour le détail de ses dépenses'),
+    }),
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: async (c, a) => compact(await callApi(c, 'GET', `/api/finance/envelopes${a.month ? `?${new URLSearchParams({ month: String(a.month) })}` : ''}`)),
+    run: async (c, a) => {
+      const q = a.month ? `?${new URLSearchParams({ month: String(a.month) })}` : '';
+      if (a.envelope !== undefined && a.envelope !== '') {
+        const id = await envelopeId(c, a.envelope);
+        return compact(await callApi(c, 'GET', `/api/finance/envelopes/${id}/movements${q}`));
+      }
+      return compact(await callApi(c, 'GET', `/api/finance/envelopes${q}`));
+    },
   },
   {
     name: 'save_envelope',
     title: 'Créer / modifier une enveloppe',
-    description: 'Crée une enveloppe budgétaire (sans id) ou modifie une existante (avec id : apport mensuel, objectif, archivage). Vérifie d’abord list_reference_data pour éviter un doublon ; ne crée ou ne modifie une enveloppe que si l’utilisateur le demande ou l’a confirmé (son budget en dépend). kind : spending = dépenses courantes (courses, loisirs), bill = factures récurrentes, reserve = imprévus/réserve, savings = épargne avec objectif.',
+    description: 'Crée une enveloppe budgétaire (sans id) ou modifie une existante (avec id : montant mensuel, objectif, archivage). Vérifie d’abord list_reference_data pour éviter un doublon ; ne crée ou ne modifie une enveloppe que si l’utilisateur le demande ou l’a confirmé (son budget en dépend). kind : spending = dépenses courantes (courses, loisirs), bill = factures récurrentes, reserve = imprévus/réserve, savings = épargne avec objectif.',
     inputSchema: obj({
       id: int('Enveloppe existante'),
       name: str('Nom (ex. « Vacances »)'),
       kind: str('spending | bill | reserve | savings', { enum: ['spending', 'bill', 'reserve', 'savings'] }),
-      monthly_chf: num('Apport mensuel cible CHF'),
+      monthly_chf: num('Montant mensuel CHF : plafond du mois (dépenses, factures) ou apport prévu chaque mois (épargne, réserve, approvisionnée à la main)'),
       target_chf: num('Objectif CHF (réserve/épargne)'),
       expense_account: str('Code du compte de charge par défaut (voir list_reference_data)'),
       archived: { type: 'boolean', description: 'Archiver l’enveloppe' },

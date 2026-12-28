@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, type Account, type AccountType, type Balance } from '../../api';
 import { useFetch, useList } from '../../hooks';
-import { Badge, Empty, ErrorBox, Loading, Money, Card } from '../../components/ui';
+import { Badge, Empty, ErrorBox, Loading, Money, Card, Stat } from '../../components/ui';
 import { Modal } from '../../components/Modal';
 import { FormModal, opts, type FieldDef } from '../../components/Form';
 import { fmtDate } from '../../format';
@@ -32,6 +32,10 @@ export function AccountsTab() {
     { name: 'archived', label: 'Archivé', type: 'checkbox' },
   ];
   const reload = () => { bal.reload(); accs.reload(); };
+  const total = (keep: (a: Balance) => boolean) => (bal.data ?? []).filter(keep).reduce((s, a) => s + a.balance_cents, 0);
+  const bank = total((a) => a.type === 'asset' && a.is_bank === 1);
+  const otherAssets = total((a) => a.type === 'asset' && a.is_bank !== 1);
+  const debts = total((a) => a.type === 'liability');
 
   return (
     <>
@@ -42,6 +46,14 @@ export function AccountsTab() {
       <ErrorBox error={bal.error} />
       {bal.loading && !bal.data && <Loading />}
       {bal.data && !bal.data.length && <Empty>Aucun compte.</Empty>}
+      {bal.data && bal.data.length > 0 && (
+        <div className="stats">
+          <Stat label="Patrimoine net" tone={bank + otherAssets - debts < 0 ? 'bad' : 'ok'}><Money cents={bank + otherAssets - debts} /></Stat>
+          <Stat label="Comptes bancaires"><Money cents={bank} /></Stat>
+          <Stat label="Titres et autres actifs"><Money cents={otherAssets} /> <span className="stat-sub">non disponibles</span></Stat>
+          <Stat label="Dettes"><Money cents={debts} /></Stat>
+        </div>
+      )}
       {TYPES.map(([type, name]) => {
         const rows = bal.data?.filter((a) => a.type === type) ?? [];
         if (!rows.length) return null;

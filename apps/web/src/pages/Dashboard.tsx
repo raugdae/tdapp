@@ -1,7 +1,7 @@
 import { api, type Dashboard, type Task } from '../api';
 import { useFetch, attempt } from '../hooks';
 import { useAuth } from '../auth';
-import { Badge, Card, Empty, ErrorBox, Loading, Money, PageHeader, Stat } from '../components/ui';
+import { Badge, Card, Empty, ErrorBox, Loading, Money, PageHeader, Progress, Stat } from '../components/ui';
 import { fmtDate } from '../format';
 import { Link } from '../router';
 
@@ -53,19 +53,43 @@ export function DashboardPage() {
 
         <Card>
           <h2>Finances</h2>
-          <div className="stats compact">
-            <Stat label="Solde bancaire"><Money cents={f.bank_balance_cents} /></Stat>
-            <Stat label="À répartir" tone={f.to_assign_cents < 0 ? 'bad' : undefined}><Money cents={f.to_assign_cents} /></Stat>
-            <Stat label="Apports nécessaires" tone={f.funding_needed_cents > 0 ? 'warn' : undefined}><Money cents={f.funding_needed_cents} /></Stat>
-          </div>
-          <h3>Enveloppes à alimenter</h3>
-          {data.envelopes_to_fund.length ? (
+          <dl className="figures">
+            <dt>Solde bancaire</dt><dd><Money cents={f.bank_balance_cents} /></dd>
+            <dt>Reste à dépenser ce mois</dt><dd><Money cents={f.remaining_month_cents} /></dd>
+            <dt>Réserves et épargne</dt><dd><Money cents={f.reserves_cents} /></dd>
+            <dt>Libre</dt><dd className={f.free_cents < 0 ? 'neg' : ''}><Money cents={f.free_cents} /></dd>
+            <dt>Patrimoine net</dt><dd><Money cents={f.net_worth_cents} /></dd>
+          </dl>
+          {f.budget_month_cents > 0 && (
+            <div className="budget-line">
+              <Progress value={f.budget_spent_month_cents / f.budget_month_cents} label="Budget du mois consommé"
+                tone={f.over_budget_count ? 'bad' : f.budget_spent_month_cents >= 0.9 * f.budget_month_cents ? 'warn' : undefined} />
+              <small className="muted">Dépensé <Money cents={f.budget_spent_month_cents} /> sur <Money cents={f.budget_month_cents} /> de budget ce mois</small>
+            </div>
+          )}
+          <h3>Budgets à surveiller</h3>
+          {data.envelopes_watch.length ? (
             <ul className="plain-list">
-              {data.envelopes_to_fund.map((e) => (
-                <li key={e.id} className="row"><span>{e.name}</span><span className="spacer" /><Money cents={e.funding_needed_cents} /></li>
+              {data.envelopes_watch.map((e) => (
+                <li key={e.id} className="row wrap">
+                  <span>{e.name}</span>
+                  <Badge tone={e.state === 'over' ? 'bad' : 'warn'}>{e.state === 'over' ? 'Dépassé' : 'Proche'}</Badge>
+                  <span className="spacer" />
+                  <span className="nowrap"><Money cents={e.spent_cents} /> <span className="muted">/ <Money cents={e.budget_cents} /></span></span>
+                </li>
               ))}
             </ul>
-          ) : <Empty>Toutes les enveloppes sont couvertes.</Empty>}
+          ) : <Empty>Tous les budgets sont sous contrôle.</Empty>}
+          {data.envelopes_to_fund.length > 0 && (
+            <>
+              <h3>À approvisionner ce mois</h3>
+              <ul className="plain-list">
+                {data.envelopes_to_fund.map((e) => (
+                  <li key={e.id} className="row"><span>{e.name}</span><span className="spacer" /><Money cents={e.to_fund_cents} /></li>
+                ))}
+              </ul>
+            </>
+          )}
           <p className="muted"><Link to="/finances">Voir les enveloppes →</Link></p>
         </Card>
 

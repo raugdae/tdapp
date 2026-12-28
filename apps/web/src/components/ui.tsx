@@ -52,10 +52,10 @@ export function SubTabs({ items }: { items: { to: string; label: string; exact?:
   );
 }
 
-export function Progress({ value, label }: { value: number; label: string }) {
+export function Progress({ value, label, tone }: { value: number; label: string; tone?: 'warn' | 'bad' }) {
   const pct = Math.round(Math.min(1, Math.max(0, value)) * 100);
   return (
-    <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
+    <div className={`progress${tone ? ` ${tone}` : ''}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
       <div className="progress-bar" data-pct={pct} ref={(el) => { if (el) el.style.width = `${pct}%`; }} />
     </div>
   );
