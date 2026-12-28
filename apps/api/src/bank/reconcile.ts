@@ -141,7 +141,7 @@ export function receiptSplits(db: DB, r: Row, amount: number): Split[] {
 
 export interface ReconcileResult {
   examined: number;
-  booked: { payments: number; receipts: number; transfers: number; cash: number; fees: number };
+  booked: { payments: number; receipts: number; transfers: number; cash: number; fees: number; jokers: number };
   needs_receipt: number;
   needs_info: number;
   questions_created: number;
@@ -150,7 +150,7 @@ export interface ReconcileResult {
 }
 
 export function autoReconcile(db: DB, opts: { accountId?: number } = {}): ReconcileResult {
-  const res: ReconcileResult = { examined: 0, booked: { payments: 0, receipts: 0, transfers: 0, cash: 0, fees: 0 }, needs_receipt: 0, needs_info: 0, questions_created: 0, roundups: { linked: 0, rebooked: 0, questions: 0 } };
+  const res: ReconcileResult = { examined: 0, booked: { payments: 0, receipts: 0, transfers: 0, cash: 0, fees: 0, jokers: 0 }, needs_receipt: 0, needs_info: 0, questions_created: 0, roundups: { linked: 0, rebooked: 0, questions: 0 } };
   const ownAccounts = new Map(
     (db.prepare("SELECT id, iban FROM accounts WHERE iban IS NOT NULL AND archived = 0").all() as { id: number; iban: string }[])
       .map((a) => [a.iban.replace(/\s/g, ''), a.id]),
@@ -162,6 +162,9 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
   return transaction(db, () => {
     res.roundups = linkRoundups(db);
     res.questions_created += res.roundups.questions;
+    // Jokers sans écriture (ancien comportement : le joker ne faisait que changer le statut) : la dépense est certaine
+    const jokers = db.prepare("SELECT id FROM bank_transactions WHERE status = 'joker' AND entry_id IS NULL AND amount_cents < 0 ORDER BY booked_on, id").all() as { id: number }[];
+    for (const j of jokers) if (bookJoker(db, Number(j.id)) !== null) res.booked.jokers++;
     const txs = db.prepare(
       `SELECT * FROM bank_transactions WHERE entry_id IS NULL AND status IN ('unmatched','needs_receipt','needs_info')
        ${opts.accountId ? 'AND account_id = ?' : ''} ORDER BY booked_on, id`,
@@ -276,4 +279,29 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
     }
     return res;
   });
+}
+
+export const JOKER_MEMO = 'Joker : dépense imprévue, sans enveloppe';
+
+/**
+ * Écriture d'un joker (dépense imprévue sans justificatif) : charge sans enveloppe (6800 Divers par défaut) au montant
+ * net, l'épargne par arrondi éventuelle passe avec lui (bookTransaction). Le statut « joker » est conservé.
+ * Sans effet si le mouvement est déjà comptabilisé.
+ */
+export function bookJoker(db: DB, txId: number, accountId?: number): number | null {
+  return transaction(db, () => {
+    const t = db.prepare('SELECT * FROM bank_transactions WHERE id = ?').get(txId) as BankTx | undefined;
+    if (!t) throw notFound('Mouvement introuvable');
+    if (t.entry_id) return null;
+    if (t.amount_cents >= 0) throw badRequest('Un joker ne s’applique qu’à une dépense (débit)');
+    const roundup = db.prepare('SELECT amount_cents FROM bank_transactions WHERE roundup_of = ?').get(txId) as { amount_cents: number } | undefined;
+    const net = Math.abs(t.amount_cents) - (roundup?.amount_cents ?? 0);
+    const who = t.counterparty ?? t.description ?? 'dépense imprévue';
+    return bookTransaction(db, txId, [{ account_id: accountId ?? fallbackAccount(db, 'expense'), envelope_id: null, amount_cents: net, memo: JOKER_MEMO }], `Joker – ${who}`);
+  });
+}
+
+/** Écriture passée par le joker lui-même (à retirer avec le joker), par opposition à une comptabilisation de l'utilisateur. */
+export function isJokerEntry(db: DB, entryId: number): boolean {
+  return !!db.prepare("SELECT 1 FROM journal_lines WHERE entry_id = ? AND memo = ?").get(entryId, JOKER_MEMO);
 }

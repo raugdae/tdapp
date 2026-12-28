@@ -224,7 +224,7 @@ export interface ImportResult {
   reconcile: ReconcileResult;
 }
 export interface ReconcileResult {
-  examined: number; booked: { payments: number; receipts: number; transfers: number; cash: number; fees: number };
+  examined: number; booked: { payments: number; receipts: number; transfers: number; cash: number; fees: number; jokers?: number };
   needs_receipt: number; needs_info: number; questions_created: number;
   roundups?: { linked: number; rebooked: number; questions: number };
 }

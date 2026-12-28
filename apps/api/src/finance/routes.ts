@@ -11,6 +11,8 @@ import { manualEntry, valuation, reverseManual } from './manual.ts';
 import { postCardStatement, cancelCardStatement } from './card.ts';
 import { allocationOf, reallocate, canReallocate } from './reallocate.ts';
 import { todayLocal, monthOf, addDays } from '../util/dates.ts';
+import { bookJoker, isJokerEntry } from '../bank/reconcile.ts';
+import { unbookTransaction } from '../bank/roundup.ts';
 
 function optDate(ctx: Ctx, name: string): string | undefined {
   const v = ctx.url.searchParams.get(name);
@@ -224,7 +226,9 @@ export function registerFinanceRoutes(r: Router): void {
         throw conflict(`Quota de jokers atteint pour ${month} (${used}/${ctx.config.jokersPerMonth}). Justifiez la dépense.`);
       }
       ctx.db.prepare("UPDATE bank_transactions SET status = 'joker', joker_month = ?, note = COALESCE(?, note) WHERE id = ?").run(month, note, id);
-      log(ctx, 'joker', 'bank_transaction', id, { month, used: used + 1 });
+      // Le joker passe l'écriture bancaire : dépense sans enveloppe, arrondi épargné compris (sinon la banque serait surévaluée)
+      const entryId = bookJoker(ctx.db, id);
+      log(ctx, 'joker', 'bank_transaction', id, { month, used: used + 1, entry_id: entryId ?? t.entry_id });
       return { ...getRow(ctx, bankTransactions, id), jokers: { used: used + 1, limit: ctx.config.jokersPerMonth } };
     });
   });
@@ -234,7 +238,11 @@ export function registerFinanceRoutes(r: Router): void {
     return tx(ctx.db, () => {
       const t = getRow(ctx, bankTransactions, id);
       if (t.status !== 'joker') throw conflict('Cette transaction n’est pas en joker');
-      ctx.db.prepare("UPDATE bank_transactions SET status = 'needs_info', joker_month = NULL WHERE id = ?").run(id);
+      // L'écriture passée par le joker est contre-passée (à sa date) : la dépense redevient à préciser.
+      // Une comptabilisation faite par l'utilisateur avant le joker est conservée.
+      const own = t.entry_id ? isJokerEntry(ctx.db, Number(t.entry_id)) : false;
+      if (own) unbookTransaction(ctx.db, id);
+      ctx.db.prepare("UPDATE bank_transactions SET status = ?, joker_month = NULL WHERE id = ?").run(t.entry_id && !own ? 'matched' : 'needs_info', id);
       log(ctx, 'joker_removed', 'bank_transaction', id);
       return getRow(ctx, bankTransactions, id);
     });

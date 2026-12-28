@@ -50,7 +50,7 @@ export function ReconcileTab() {
     reload();
   };
   const unjoker = async (t: BankTx) => {
-    if (!confirmDo('Retirer le joker ? La transaction repassera en « À préciser ».')) return;
+    if (!confirmDo('Retirer le joker ? Son écriture est contre-passée et la transaction repasse en « À préciser ».')) return;
     await attempt(() => api.del(`/api/bank-transactions/${t.id}/joker`), 'Joker retiré');
     reload();
   };
@@ -153,7 +153,7 @@ export function ReconcileTab() {
       )}
       {jokerFor && (
         <FormModal title="Utiliser un joker" fields={[{ name: 'note', label: 'Note (optionnelle)', type: 'textarea', maxLength: 500 }]}
-          intro={<p className="muted">Dépense imprévue sans justificatif : {jk ? `${jk.used}/${jk.limit} jokers utilisés ce mois.` : ''} Le quota est vérifié par le serveur. Pensez ensuite à la comptabiliser.</p>}
+          intro={<p className="muted">Dépense imprévue sans justificatif : {jk ? `${jk.used}/${jk.limit} jokers utilisés ce mois.` : ''} Le quota est vérifié par le serveur. La dépense est comptabilisée aussitôt, sans enveloppe (6800 Divers), épargne par arrondi comprise.</p>}
           submitLabel="Utiliser un joker"
           onSave={async (p) => { await api.post(`/api/bank-transactions/${jokerFor.id}/joker`, p); reload(); }}
           onClose={() => setJokerFor(null)} />
@@ -263,7 +263,7 @@ function ImportCard({ bankAccounts, onDone }: { bankAccounts: Account[]; onDone:
             : <Badge tone="bad">Soldes incohérents : relevé incomplet ?</Badge>}
           <div className="small-text">
             Comptabilisés automatiquement : {r.booked.payments} facture(s)/paiement(s), {r.booked.receipts} ticket(s), {r.booked.transfers} virement(s) interne(s),
-            {' '}{r.booked.cash} retrait(s), {r.booked.fees} frais · Tickets réclamés : {r.needs_receipt} · À préciser : {r.needs_info}
+            {' '}{r.booked.cash} retrait(s), {r.booked.fees} frais{r.booked.jokers ? `, ${r.booked.jokers} joker(s) rattrapé(s)` : ''} · Tickets réclamés : {r.needs_receipt} · À préciser : {r.needs_info}
             {r.roundups && r.roundups.linked > 0 && <> · Arrondis épargnés reliés : {r.roundups.linked}{r.roundups.rebooked > 0 && ` (${r.roundups.rebooked} achat(s) recomptabilisé(s) au net)`}</>}
           </div>
         </div>

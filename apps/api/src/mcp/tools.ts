@@ -998,7 +998,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'use_joker',
     title: 'Utiliser un joker',
-    description: 'Classe une dépense imprévue en « joker » (maximum 2 par mois, contrôlé par le serveur). UNIQUEMENT si l’utilisateur le demande explicitement ; ne le propose pas pour éviter de demander une précision.',
+    description: 'Classe une dépense imprévue en « joker » (maximum 2 par mois, contrôlé par le serveur) et la comptabilise aussitôt : charge sans enveloppe (6800 Divers), épargne par arrondi comprise. UNIQUEMENT si l’utilisateur le demande explicitement ; ne le propose pas pour éviter de demander une précision.',
     inputSchema: obj({ transaction_id: int('Mouvement (débit)'), note: str('Justification courte') }, ['transaction_id']),
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     run: async (c, a) => compact(await callApi(c, 'POST', `/api/bank-transactions/${Number(a.transaction_id)}/joker`, a.note ? { note: a.note } : {})),
