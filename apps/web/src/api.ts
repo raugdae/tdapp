@@ -180,6 +180,28 @@ export interface JournalLine {
 export interface JournalEntry {
   id: number; entry_date: string; description: string; reference: string | null; status: 'draft' | 'posted';
   source: string; reverses_id: number | null; lines: JournalLine[];
+  /** Correction de ventilation : écriture d'origine corrigée ; nombre de corrections ; corrigeable (rapprochement, ticket, carte) */
+  corrects_id?: number | null; correction_count?: number; correctable?: boolean;
+}
+export interface AllocationLine {
+  account_id: number; account_code: string; account_name: string; account_type: string;
+  envelope_id: number | null; envelope_name: string | null; amount_cents: number; memo: string | null;
+}
+export interface EntryCorrection {
+  id: number; correction_entry_id: number; reason: string | null; channel: string; created_at: string;
+  reversed_by: number | null; before: AllocationLine[]; after: AllocationLine[];
+}
+export interface EntryAllocation {
+  entry_id: number; entry_date: string; description: string; reference: string | null; source: string;
+  correctable: boolean; not_correctable_reason?: string;
+  bank_transaction: { id: number; booked_on: string; amount_cents: number; counterparty: string | null } | null;
+  side: 'debit' | 'credit' | null;
+  fixed_lines: { account_code: string; account_name: string; debit_cents: number; credit_cents: number; memo: string | null }[];
+  allocation: AllocationLine[]; total_cents: number; corrections: EntryCorrection[];
+}
+export interface ReallocationResult {
+  dry_run: boolean; entry_id: number; total_cents: number; reason: string | null; note: string;
+  correction_entry: { id?: number; entry_date: string; description: string; lines: { account_code: string; account_name: string; envelope_name: string | null; debit_cents: number; credit_cents: number; memo: string | null }[] };
 }
 export type BtxStatus = 'unmatched' | 'matched' | 'needs_receipt' | 'needs_info' | 'joker' | 'ignored';
 export interface BankTx {

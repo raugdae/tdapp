@@ -9,6 +9,7 @@ import { createEntry, updateDraft, postEntry, reverseEntry, deleteDraft, getEntr
 import { envelopeSummary, envelopeMovements } from './envelopes.ts';
 import { manualEntry, valuation, reverseManual } from './manual.ts';
 import { postCardStatement, cancelCardStatement } from './card.ts';
+import { allocationOf, reallocate, canReallocate } from './reallocate.ts';
 import { todayLocal, monthOf, addDays } from '../util/dates.ts';
 
 function optDate(ctx: Ctx, name: string): string | undefined {
@@ -41,7 +42,7 @@ export function registerFinanceRoutes(r: Router): void {
     const ids = ctx.db
       .prepare(`SELECT id FROM journal_entries ${w} ORDER BY entry_date DESC, id DESC LIMIT ? OFFSET ?`)
       .all(...args, limit, offset) as { id: number }[];
-    return { items: ids.map((x) => getEntry(ctx.db, Number(x.id))), total };
+    return { items: ids.map((x) => { const e = getEntry(ctx.db, Number(x.id)); return { ...e, correctable: canReallocate(ctx.db, e) }; }), total };
   });
 
   r.get('/api/journal/:id', (ctx) => getEntry(ctx.db, parseId(ctx.params.id)));
@@ -74,6 +75,22 @@ export function registerFinanceRoutes(r: Router): void {
     const e = reverseEntry(ctx.db, id, date);
     log(ctx, 'reverse', 'journal_entry', id, { reversal_id: e.id });
     return e;
+  });
+
+  // ---------------- Correction de ventilation (rapprochement, ticket, relevé de carte) ----------------
+  r.get('/api/journal/:id/allocation', (ctx) => allocationOf(ctx.db, parseId(ctx.params.id)));
+
+  r.post('/api/journal/:id/reallocate', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = reallocate(ctx.db, id, b, { dryRun: b.dry_run === true });
+    if (!res.dry_run) {
+      ctx.res.statusCode = 201;
+      log(ctx, 'reallocate', 'journal_entry', id, {
+        correction_entry_id: (res.correction_entry as { id: number }).id, reason: res.reason, before: res.before, after: res.after,
+      });
+    }
+    return res;
   });
 
   r.delete('/api/journal/:id', (ctx) => {

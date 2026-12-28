@@ -57,7 +57,11 @@ export function getEntry(db: DB, id: number): Row & { lines: Row[] } {
        WHERE l.entry_id = ? ORDER BY l.id`,
     )
     .all(id) as Row[];
-  return { ...e, lines };
+  const corr = db.prepare(
+    `SELECT (SELECT entry_id FROM entry_corrections WHERE correction_entry_id = ?) AS corrects_id,
+            (SELECT COUNT(*) FROM entry_corrections WHERE entry_id = ?) AS correction_count`,
+  ).get(id, id) as { corrects_id: number | null; correction_count: number };
+  return { ...e, corrects_id: corr.corrects_id ?? null, correction_count: Number(corr.correction_count), lines };
 }
 
 function insertLines(db: DB, entryId: number, lines: LineInput[]): void {
@@ -121,6 +125,12 @@ export function reverseEntry(db: DB, id: number, date: string): Row & { lines: R
     if (e.status !== 'posted') throw conflict('Seule une écriture validée peut être contre-passée (supprimez le brouillon)');
     const already = db.prepare('SELECT id FROM journal_entries WHERE reverses_id = ?').get(id);
     if (already) throw conflict('Écriture déjà contre-passée');
+    // Corrections de ventilation encore actives : annulées avec l'écriture d'origine (sinon le reclassement resterait seul)
+    const corrections = db.prepare(
+      `SELECT c.correction_entry_id id FROM entry_corrections c
+       WHERE c.entry_id = ? AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reverses_id = c.correction_entry_id) ORDER BY c.id DESC`,
+    ).all(id) as { id: number }[];
+    for (const c of corrections) reverseEntry(db, Number(c.id), date);
     const r = db
       .prepare(
         "INSERT INTO journal_entries (entry_date, description, reference, status, source, reverses_id, posted_at) VALUES (?, ?, ?, 'posted', 'reversal', ?, ?)",

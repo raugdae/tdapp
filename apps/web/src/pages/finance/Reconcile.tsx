@@ -7,6 +7,7 @@ import { Badge, Card, Empty, ErrorBox, Loading, Money, Stat, type Tone } from '.
 import { FormModal, type FieldDef } from '../../components/Form';
 import { Modal } from '../../components/Modal';
 import { fmtDate, fmtMoney, thisMonth } from '../../format';
+import { ReallocateModal } from './Reallocate';
 
 export const BTX_LABEL: Record<BtxStatus, string> = {
   unmatched: 'Non rapproché', matched: 'Rapproché', needs_receipt: 'Ticket manquant', needs_info: 'À préciser', joker: 'Joker', ignored: 'Historique / ignoré',
@@ -26,6 +27,7 @@ export function ReconcileTab() {
   const [noteFor, setNoteFor] = useState<BankTx | null>(null);
   const [jokerFor, setJokerFor] = useState<BankTx | null>(null);
   const [bookFor, setBookFor] = useState<BankTx | null>(null);
+  const [fixEntry, setFixEntry] = useState<number | null>(null);
 
   const accName = useMemo(() => new Map(accounts.items.map((a) => [a.id, `${a.code} ${a.name}`])), [accounts.items]);
   const envName = useMemo(() => new Map(envelopes.items.map((e) => [e.id, e.name])), [envelopes.items]);
@@ -123,6 +125,7 @@ export function ReconcileTab() {
                 {!t.entry_id && <button type="button" className={`small ${sug ? '' : 'primary'}`} onClick={() => setBookFor(t)}>Comptabiliser…</button>}
                 {!t.entry_id && t.status !== 'needs_receipt' && t.status !== 'joker' && <button type="button" className="small" onClick={() => void setStatus(t, 'needs_receipt')}>Ticket manquant</button>}
                 {!t.entry_id && t.status !== 'ignored' && t.status !== 'joker' && <button type="button" className="small" onClick={() => void setStatus(t, 'ignored')}>Ignorer</button>}
+                {!!t.entry_id && !t.roundup_of && <button type="button" className="small" onClick={() => setFixEntry(t.entry_id)}>Corriger la ventilation</button>}
                 <button type="button" className="small" onClick={() => setNoteFor(t)}>Note</button>
                 {t.status === 'joker'
                   ? <button type="button" className="small danger" onClick={() => void unjoker(t)}>Retirer le joker</button>
@@ -136,6 +139,7 @@ export function ReconcileTab() {
       {bookFor && (
         <BookModal tx={bookFor} accounts={ledgerAccounts} envelopes={envelopes.items} onClose={() => setBookFor(null)} onDone={reload} />
       )}
+      {fixEntry !== null && <ReallocateModal entryId={fixEntry} onClose={() => setFixEntry(null)} onDone={reload} />}
       {noteFor && (
         <FormModal title="Note" fields={[{ name: 'note', label: 'Note / justification', type: 'textarea', nullable: true, maxLength: 1000 }]} row={noteFor as never}
           onSave={async (p) => { await api.patch(`/api/bank-transactions/${noteFor.id}`, p); reload(); }}

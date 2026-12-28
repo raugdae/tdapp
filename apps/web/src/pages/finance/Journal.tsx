@@ -4,12 +4,14 @@ import { attempt, confirmDo, errMsg, useFetch, useList } from '../../hooks';
 import { Badge, Card, Empty, ErrorBox, Loading, Money } from '../../components/ui';
 import { Modal } from '../../components/Modal';
 import { centsToInput, fmtDate, fmtMoney, parseMoney, today } from '../../format';
+import { ReallocateModal } from './Reallocate';
 
 export function JournalTab() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [status, setStatus] = useState('');
   const [editing, setEditing] = useState<JournalEntry | 'new' | null>(null);
+  const [fixing, setFixing] = useState<number | null>(null);
   const p = new URLSearchParams({ limit: '300' });
   if (from) p.set('from', from);
   if (to) p.set('to', to);
@@ -60,6 +62,8 @@ export function JournalTab() {
               <div className="badges">
                 <Badge tone={e.status === 'posted' ? 'ok' : 'warn'}>{e.status === 'posted' ? 'Validée' : 'Brouillon'}</Badge>
                 {e.reverses_id && <Badge tone="info">Contre-passe n° {e.reverses_id}</Badge>}
+                {e.corrects_id && <Badge tone="info">Corrige la ventilation du n° {e.corrects_id}</Badge>}
+                {!!e.correction_count && <Badge tone="warn">Ventilation corrigée ({e.correction_count})</Badge>}
               </div>
             </div>
             <div className="table-wrap">
@@ -85,7 +89,10 @@ export function JournalTab() {
                   <button type="button" className="small danger" onClick={() => void del(e)}>Supprimer</button>
                 </>
               ) : (
-                <button type="button" className="small" onClick={() => void reverse(e)}>Contre-passer</button>
+                <>
+                  {(e.correctable || !!e.correction_count) && <button type="button" className="small" onClick={() => setFixing(e.id)}>{e.correctable ? 'Corriger la ventilation' : 'Historique des corrections'}</button>}
+                  <button type="button" className="small" onClick={() => void reverse(e)}>Contre-passer</button>
+                </>
               )}
             </div>
           </Card>
@@ -94,6 +101,7 @@ export function JournalTab() {
       {items.length > 0 && (
         <p className="totals">Totaux affichés ({data?.total} écriture(s) au total) : débit <Money cents={sum('debit_cents')} /> · crédit <Money cents={sum('credit_cents')} /></p>
       )}
+      {fixing !== null && <ReallocateModal entryId={fixing} onClose={() => setFixing(null)} onDone={reload} />}
       {editing && <EntryModal entry={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={reload} />}
     </>
   );

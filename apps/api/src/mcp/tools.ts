@@ -111,6 +111,15 @@ async function accountId(c: Caller, code: unknown): Promise<number> {
   return a.id;
 }
 
+/** Écriture visée : entry_id, ou l'écriture d'un mouvement bancaire comptabilisé (bank_transaction_id). */
+async function entryOf(c: Caller, a: Json): Promise<number> {
+  if (a.entry_id) return Number(a.entry_id);
+  if (!a.bank_transaction_id) bad('entry_id ou bank_transaction_id obligatoire');
+  const t = await callApi<{ entry_id: number | null; status: string }>(c, 'GET', `/api/bank-transactions/${Number(a.bank_transaction_id)}`);
+  if (!t.entry_id) bad(`Mouvement #${Number(a.bank_transaction_id)} pas encore comptabilisé (statut ${t.status}) : utilise book_transaction`);
+  return t.entry_id;
+}
+
 function pick(args: Json, keys: string[]): Json {
   const out: Json = {};
   for (const k of keys) if (args[k] !== undefined) out[k] = args[k];
@@ -789,7 +798,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'reverse_entry',
     title: 'Annuler une écriture (contre-passation)',
-    description: `Annule une écriture manuelle ou de valorisation par contre-passation (écriture inverse) : rien n’est supprimé. Refusé pour les écritures issues du rapprochement bancaire ou d’un ticket (à corriger depuis le rapprochement). entry_id : voir get_account_ledger. ${CONFIRM}`,
+    description: `Annule une écriture manuelle ou de valorisation par contre-passation (écriture inverse) : rien n’est supprimé. Refusé pour les écritures issues du rapprochement bancaire ou d’un ticket : pour changer leur compte ou leur enveloppe, utilise correct_entry_allocation. entry_id : voir get_account_ledger. ${CONFIRM}`,
     inputSchema: obj({
       entry_id: int('Écriture à annuler'),
       date: date('Date de la contre-passation (défaut aujourd’hui)'),
@@ -866,6 +875,45 @@ export const TOOLS: ToolDef[] = [
     run: async (c, a) => confirmNote(compact(await callApi<Json>(c, 'POST', `/api/finance/card-statements/${Number(a.statement_id)}/cancel`, {
       ...(a.date ? { date: a.date } : {}), dry_run: a.confirmed !== true,
     })) as Json),
+  },
+  {
+    name: 'get_entry_allocation',
+    title: 'Voir la ventilation d’une écriture',
+    description: 'Ventilation effective (compte de charge/produit, enveloppe, montant) d’une écriture issue du rapprochement bancaire, d’un ticket ou d’un relevé de carte, avec ses lignes fixes (banque, carte) et l’historique des corrections. Donne entry_id, ou bank_transaction_id pour un mouvement bancaire comptabilisé. À consulter avant correct_entry_allocation.',
+    inputSchema: obj({ entry_id: int('Écriture'), bank_transaction_id: int('Mouvement bancaire comptabilisé') }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => compact(await callApi(c, 'GET', `/api/journal/${await entryOf(c, a)}/allocation`)),
+  },
+  {
+    name: 'correct_entry_allocation',
+    title: 'Corriger la ventilation d’une écriture',
+    description: `Corrige la ventilation (compte de charge/produit et enveloppe) d’une écriture du rapprochement bancaire, d’un ticket ou d’un relevé de carte, sans changer le montant total ni le lien avec le mouvement bancaire. Donne la NOUVELLE ventilation complète (toutes les lignes, somme = total actuel, voir get_entry_allocation) : seule la différence est passée, par une écriture de reclassement à la date d’origine (l’enveloppe du bon mois est corrigée), et la correction est tracée avec son motif. Pour annuler une correction, corrige à nouveau vers l’ancienne ventilation. Ne corrige que sur demande de l’utilisateur. ${CONFIRM}`,
+    inputSchema: obj({
+      entry_id: int('Écriture à corriger'),
+      bank_transaction_id: int('Ou : mouvement bancaire comptabilisé'),
+      splits: { type: 'array', minItems: 1, maxItems: 20, description: 'Nouvelle ventilation complète', items: obj({ account_code: str('Compte de charge/produit (défaut : celui de l’enveloppe)'), envelope: str('Enveloppe'), amount_chf: num('Montant CHF'), memo: str('Précision') }, ['amount_chf']) },
+      reason: str('Motif de la correction (ex. « c’était un cadeau, pas des courses »)'),
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' },
+    }, ['splits']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const id = await entryOf(c, a);
+      if (!Array.isArray(a.splits)) bad('splits obligatoire');
+      const envs = await envelopes(c);
+      const splits = [];
+      for (const s of a.splits as Json[]) {
+        const envelope_id = await envelopeId(c, s.envelope);
+        let account_id: number | null | undefined = s.account_code ? await accountId(c, s.account_code) : undefined;
+        if (account_id === undefined) {
+          account_id = envs.find((e) => e.id === envelope_id)?.expense_account_id ?? null;
+          if (!account_id) bad(`Ligne « ${String(s.envelope ?? s.memo ?? s.amount_chf)} » : account_code obligatoire (l’enveloppe n’a pas de compte de charge par défaut)`);
+        }
+        splits.push({ account_id, envelope_id, amount_cents: toCents(s.amount_chf, 'amount_chf'), ...(s.memo ? { memo: s.memo } : {}) });
+      }
+      return confirmNote(compact(await callApi<Json>(c, 'POST', `/api/journal/${id}/reallocate`, {
+        splits, ...(a.reason ? { reason: a.reason } : {}), dry_run: a.confirmed !== true,
+      })) as Json);
+    },
   },
   {
     name: 'add_receipt',

@@ -133,7 +133,7 @@ function link(db: DB, r: Tx, p: Tx, res: RoundupResult): void {
     if (others.some((l) => Number(l.account_id) === r.account_id)) {
       // déjà ventilé avec l'épargne (saisie manuelle) : on rapproche simplement
       db.prepare("UPDATE bank_transactions SET entry_id = ?, status = 'matched' WHERE id = ?").run(p.entry_id, r.id);
-    } else if (e.status === 'posted' && others.length === 1) {
+    } else if (e.status === 'posted' && others.length === 1 && !Number(e.correction_count)) {
       const l = others[0]!;
       reverseEntry(db, p.entry_id, p.booked_on);
       db.prepare('UPDATE bank_transactions SET entry_id = NULL WHERE id = ?').run(p.id);
