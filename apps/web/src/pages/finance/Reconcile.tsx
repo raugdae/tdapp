@@ -8,6 +8,7 @@ import { FormModal, type FieldDef } from '../../components/Form';
 import { Modal } from '../../components/Modal';
 import { fmtDate, fmtMoney, thisMonth } from '../../format';
 import { ReallocateModal } from './Reallocate';
+import { BankActionModal, isRoundupCredit } from './BankActions';
 
 export const BTX_LABEL: Record<BtxStatus, string> = {
   unmatched: 'Non rapproché', matched: 'Rapproché', needs_receipt: 'Ticket manquant', needs_info: 'À préciser', joker: 'Joker', ignored: 'Historique / ignoré',
@@ -28,6 +29,7 @@ export function ReconcileTab() {
   const [jokerFor, setJokerFor] = useState<BankTx | null>(null);
   const [bookFor, setBookFor] = useState<BankTx | null>(null);
   const [fixEntry, setFixEntry] = useState<number | null>(null);
+  const [action, setAction] = useState<{ tx: BankTx; kind: 'unbook' | 'link' } | null>(null);
 
   const accName = useMemo(() => new Map(accounts.items.map((a) => [a.id, `${a.code} ${a.name}`])), [accounts.items]);
   const envName = useMemo(() => new Map(envelopes.items.map((e) => [e.id, e.name])), [envelopes.items]);
@@ -85,7 +87,8 @@ export function ReconcileTab() {
       <div className="stack">
         {list.items.map((t) => {
           const rs = byTx.get(t.id) ?? [];
-          const sug = t.suggestion;
+          const roundup = isRoundupCredit(t);
+          const sug = roundup ? null : t.suggestion;
           return (
             <Card key={t.id} className="btx">
               <div className="card-head">
@@ -122,10 +125,12 @@ export function ReconcileTab() {
               )}
               <div className="card-foot wrap">
                 {!t.entry_id && sug && <button type="button" className="small primary" onClick={() => void acceptSuggestion(t)}>✓ Valider la suggestion</button>}
-                {!t.entry_id && <button type="button" className={`small ${sug ? '' : 'primary'}`} onClick={() => setBookFor(t)}>Comptabiliser…</button>}
+                {roundup && !t.roundup_of && <button type="button" className="small primary" onClick={() => setAction({ tx: t, kind: 'link' })}>🔗 Rattacher à l’achat</button>}
+                {!t.entry_id && !roundup && <button type="button" className={`small ${sug ? '' : 'primary'}`} onClick={() => setBookFor(t)}>Comptabiliser…</button>}
                 {!t.entry_id && t.status !== 'needs_receipt' && t.status !== 'joker' && <button type="button" className="small" onClick={() => void setStatus(t, 'needs_receipt')}>Ticket manquant</button>}
                 {!t.entry_id && t.status !== 'ignored' && t.status !== 'joker' && <button type="button" className="small" onClick={() => void setStatus(t, 'ignored')}>Ignorer</button>}
-                {!!t.entry_id && !t.roundup_of && <button type="button" className="small" onClick={() => setFixEntry(t.entry_id)}>Corriger la ventilation</button>}
+                {!!t.entry_id && !t.roundup_of && !roundup && <button type="button" className="small" onClick={() => setFixEntry(t.entry_id)}>Corriger la ventilation</button>}
+                {!!t.entry_id && !t.roundup_of && <button type="button" className="small" onClick={() => setAction({ tx: t, kind: 'unbook' })}>↶ Annuler le rapprochement</button>}
                 <button type="button" className="small" onClick={() => setNoteFor(t)}>Note</button>
                 {t.status === 'joker'
                   ? <button type="button" className="small danger" onClick={() => void unjoker(t)}>Retirer le joker</button>
@@ -139,6 +144,7 @@ export function ReconcileTab() {
       {bookFor && (
         <BookModal tx={bookFor} accounts={ledgerAccounts} envelopes={envelopes.items} onClose={() => setBookFor(null)} onDone={reload} />
       )}
+      {action && <BankActionModal tx={action.tx} action={action.kind} onClose={() => setAction(null)} onDone={reload} />}
       {fixEntry !== null && <ReallocateModal entryId={fixEntry} onClose={() => setFixEntry(null)} onDone={reload} />}
       {noteFor && (
         <FormModal title="Note" fields={[{ name: 'note', label: 'Note / justification', type: 'textarea', nullable: true, maxLength: 1000 }]} row={noteFor as never}

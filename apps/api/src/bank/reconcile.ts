@@ -50,6 +50,8 @@ export function bookTransaction(db: DB, txId: number, splits: Split[], descripti
   return transaction(db, () => {
     const t = db.prepare('SELECT * FROM bank_transactions WHERE id = ?').get(txId) as BankTx | undefined;
     if (!t) throw notFound('Mouvement introuvable');
+    // Un arrondi n'est jamais un virement à part : il se rattache à son achat (même date/heure, compte débité cité par la banque)
+    if (isRoundupCredit(t)) throw conflict(`Crédit d’épargne par arrondi (#${txId}) : il ne se comptabilise pas seul — rattache-le à son achat (« Rattacher à l’achat » / link_roundup)`);
     if (t.entry_id) throw conflict('Mouvement déjà comptabilisé');
     if (t.roundup_of) throw conflict(`Ligne d’épargne par arrondi : elle est comptabilisée avec l’achat #${t.roundup_of}`);
     const debit = t.amount_cents < 0;

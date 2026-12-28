@@ -689,7 +689,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'book_transaction',
     title: 'Comptabiliser un mouvement bancaire',
-    description: 'Passe l’écriture d’un mouvement bancaire (compte de charge/produit + enveloppe) et le marque rapproché. RÈGLE : n’utilise cet outil qu’une fois la nature de la dépense CONFIRMÉE par l’utilisateur (ou évidente d’après un ticket/une facture) ; en cas de doute, pose la question au lieu de deviner. Une ventilation (splits) est possible si le montant couvre plusieurs catégories ; la somme doit égaler le mouvement.',
+    description: 'Passe l’écriture d’un mouvement bancaire (compte de charge/produit + enveloppe) et le marque rapproché. RÈGLE : n’utilise cet outil qu’une fois la nature de la dépense CONFIRMÉE par l’utilisateur (ou évidente d’après un ticket/une facture) ; en cas de doute, pose la question au lieu de deviner. Une ventilation (splits) est possible si le montant couvre plusieurs catégories ; la somme doit égaler le mouvement. Jamais pour un crédit d’épargne par arrondi : link_roundup.',
     inputSchema: obj({
       transaction_id: int('Mouvement bancaire'),
       account_code: str('Code du compte (ex. 6100 Alimentation) — si pas de splits'),
@@ -714,6 +714,28 @@ export const TOOLS: ToolDef[] = [
       if (a.remember !== undefined) body.remember = a.remember;
       return compact(await callApi(c, 'POST', `/api/bank-transactions/${id}/book`, body));
     },
+  },
+  {
+    name: 'unbook_transaction',
+    title: 'Annuler le rapprochement d’un mouvement bancaire',
+    description: `Annule la comptabilisation d’un mouvement bancaire rapproché par erreur : son écriture est contre-passée à sa date (rien n’est supprimé, ses corrections de ventilation suivent), le mouvement repasse « à traiter » et les tickets repris sont libérés. À refaire ensuite : book_transaction, link_roundup (crédit d’arrondi) ou le rapprochement. Refusé pour la ligne d’arrondi d’un achat (annule l’achat) et pour le paiement d’un relevé de carte (cancel_card_statement). ${CONFIRM}`,
+    inputSchema: obj({ transaction_id: int('Mouvement bancaire'), confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' } }, ['transaction_id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => confirmNote(compact(await callApi<Json>(c, 'POST', `/api/bank-transactions/${Number(a.transaction_id)}/unbook`, { dry_run: a.confirmed !== true })) as Json),
+  },
+  {
+    name: 'link_roundup',
+    title: 'Rattacher un arrondi à son achat',
+    description: `Épargne par arrondi : rattache un crédit d’arrondi (« Crédit issu de l’épargne par arrondi ») à l’achat carte qu’il arrondit — même commerçant, même date ET heure d’achat, sur le compte débité cité par la banque (jamais un autre compte). Si l’arrondi avait été comptabilisé seul (virement), cette écriture est contre-passée ; l’achat déjà comptabilisé au brut est recomptabilisé au net + épargne. Un arrondi ne se comptabilise JAMAIS avec book_transaction. purchase_id seulement si plusieurs achats correspondent (l’outil les liste). ${CONFIRM}`,
+    inputSchema: obj({
+      transaction_id: int('Crédit d’arrondi'),
+      purchase_id: int('Achat d’origine, si plusieurs correspondent'),
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' },
+    }, ['transaction_id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => confirmNote(compact(await callApi<Json>(c, 'POST', `/api/bank-transactions/${Number(a.transaction_id)}/link-roundup`, {
+      ...(a.purchase_id ? { purchase_id: a.purchase_id } : {}), dry_run: a.confirmed !== true,
+    })) as Json),
   },
   {
     name: 'get_account_ledger',

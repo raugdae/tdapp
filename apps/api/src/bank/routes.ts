@@ -8,6 +8,7 @@ import { validate, coerceField } from '../resources/validate.ts';
 import { todayLocal } from '../util/dates.ts';
 import { importCamt } from './import.ts';
 import { autoReconcile, bookTransaction, learnRule, type Split } from './reconcile.ts';
+import { linkRoundupTo, unbookTransaction } from './roundup.ts';
 
 const MAX_STATEMENT = 30 * 1024 * 1024;
 
@@ -98,6 +99,25 @@ export function registerBankRoutes(r: Router): void {
     });
     audit(ctx.db, { userId: ctx.auth!.userId, action: 'book', entity: 'bank_transaction', entityId: id, details: { entry_id: entryId, splits }, ip: ctx.ip });
     return { ok: true, entry_id: entryId };
+  });
+
+  /** Annule le rapprochement d'un mouvement (contre-passation à la date de l'écriture). { dry_run? } */
+  r.post('/api/bank-transactions/:id/unbook', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = unbookTransaction(ctx.db, id, { dryRun: b.dry_run === true });
+    if (!res.dry_run) audit(ctx.db, { userId: ctx.auth!.userId, action: 'unbook', entity: 'bank_transaction', entityId: id, details: { reversed_entry_id: (res.undone as { entry_id: number }).entry_id }, ip: ctx.ip });
+    return res;
+  });
+
+  /** Rattache un crédit d'arrondi à son achat. { purchase_id?, dry_run? } */
+  r.post('/api/bank-transactions/:id/link-roundup', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const purchaseId = b.purchase_id === undefined || b.purchase_id === null ? undefined : parseId(String(b.purchase_id));
+    const res = linkRoundupTo(ctx.db, id, purchaseId, { dryRun: b.dry_run === true });
+    if (!res.dry_run) audit(ctx.db, { userId: ctx.auth!.userId, action: 'link_roundup', entity: 'bank_transaction', entityId: id, details: { purchase_id: (res.purchase as { id: number }).id, after: res.after }, ip: ctx.ip });
+    return res;
   });
 
   r.get('/api/bank/rules', (ctx) =>
