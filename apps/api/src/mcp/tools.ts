@@ -801,6 +801,73 @@ export const TOOLS: ToolDef[] = [
     })) as Json),
   },
   {
+    name: 'post_card_statement',
+    title: 'Comptabiliser un relevé de carte de crédit',
+    description: `Comptabilise un relevé de carte de crédit (compte de dettes 2000 par défaut) ligne par ligne. Achat : débit du compte de charge de son enveloppe, crédit de la carte, à la date de l’achat — il compte dans l’enveloppe. Remboursement du commerçant : l’inverse. Intérêts et frais : 6900, sans enveloppe. Paiement de la carte : jamais inventé, c’est le débit déjà importé du relevé bancaire, passé au débit de la carte sans enveloppe (pas une deuxième dépense) ; s’il n’est pas encore importé, l’outil refuse. Contrôle : solde précédent − paiements + intérêts + frais + achats − remboursements = total du relevé, et solde de la carte = total ; sinon rien n’est écrit. Un ticket déjà saisi pour le même achat est repris avec sa ventilation (pas de doublon) ; un relevé déjà passé est refusé. Relevé déjà repris par une écriture d’ouverture (total de la dette déjà au journal) : indique opening_entry_id, les achats et intérêts sont alors reclassés contre sa contrepartie (2900) sans recompter la dette. L’enveloppe de chaque achat est obligatoire : demande-la si tu ne la connais pas. ${CONFIRM}`,
+    inputSchema: obj({
+      statement_date: date('Date du relevé (« Facture du »)'),
+      previous_balance_chf: num('Montant total du dernier relevé'),
+      total_chf: num('Montant total de la facture'),
+      document_id: int('Document du relevé'),
+      card_account_code: str('Compte de la carte (défaut 2000)'),
+      opening_entry_id: int('Écriture d’ouverture qui reprend déjà le total de ce relevé'),
+      lines: {
+        type: 'array', minItems: 1, maxItems: 300, description: 'Toutes les lignes du relevé (paiements, intérêts, frais, achats, remboursements)',
+        items: obj({
+          kind: str('purchase (défaut) | refund | interest | fee | payment', { enum: ['purchase', 'refund', 'interest', 'fee', 'payment'] }),
+          date: date('Date de l’achat (colonne « Date »)'),
+          merchant: str('Commerçant ou libellé'),
+          amount_chf: num('Montant en CHF (positif, frais de change compris)'),
+          envelope: str('Enveloppe (achats et remboursements)'),
+          account_code: str('Compte de charge, si différent de celui de l’enveloppe (6900 par défaut pour intérêts et frais)'),
+          receipt_id: int('Ticket déjà saisi pour cet achat, si plusieurs sont possibles'),
+          bank_transaction_id: int('Débit bancaire du paiement, si plusieurs sont possibles'),
+          memo: str('Précision'),
+        }, ['date', 'merchant', 'amount_chf']),
+      },
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' },
+    }, ['statement_date', 'previous_balance_chf', 'total_chf', 'lines']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      if (!Array.isArray(a.lines)) bad('lines obligatoire');
+      const lines = [];
+      for (const l of a.lines as Json[]) {
+        lines.push({
+          kind: l.kind ?? 'purchase', date: l.date, merchant: l.merchant, amount_cents: toCents(l.amount_chf, 'amount_chf'),
+          ...(l.envelope ? { envelope_id: await envelopeId(c, l.envelope) } : {}),
+          ...(l.account_code ? { account_id: await accountId(c, l.account_code) } : {}),
+          ...(l.receipt_id ? { receipt_id: l.receipt_id } : {}),
+          ...(l.bank_transaction_id ? { bank_transaction_id: l.bank_transaction_id } : {}),
+          ...(l.memo ? { memo: l.memo } : {}),
+        });
+      }
+      const r = await callApi<Json>(c, 'POST', '/api/finance/card-statements', {
+        account_id: await accountId(c, a.card_account_code ?? '2000'),
+        statement_date: a.statement_date,
+        previous_balance_cents: toCents(a.previous_balance_chf, 'previous_balance_chf', true),
+        total_cents: toCents(a.total_chf, 'total_chf', true),
+        ...(a.document_id ? { document_id: a.document_id } : {}),
+        ...(a.opening_entry_id ? { opening_entry_id: a.opening_entry_id } : {}),
+        lines, dry_run: a.confirmed !== true,
+      });
+      return confirmNote(compact(r) as Json);
+    },
+  },
+  {
+    name: 'cancel_card_statement',
+    title: 'Annuler un relevé de carte de crédit',
+    description: `Annule un relevé de carte comptabilisé : contre-passe ses achats, intérêts et frais (rien n’est supprimé) et libère les tickets repris ; les paiements (débits bancaires) restent. Le relevé peut ensuite être repassé corrigé. ${CONFIRM}`,
+    inputSchema: obj({
+      statement_id: int('Relevé (statement_id renvoyé par post_card_statement)'),
+      date: date('Date des contre-passations (défaut : la date de chaque écriture annulée, pour pouvoir repasser le relevé corrigé)'),
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur' },
+    }, ['statement_id']),
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    run: async (c, a) => confirmNote(compact(await callApi<Json>(c, 'POST', `/api/finance/card-statements/${Number(a.statement_id)}/cancel`, {
+      ...(a.date ? { date: a.date } : {}), dry_run: a.confirmed !== true,
+    })) as Json),
+  },
+  {
     name: 'add_receipt',
     title: 'Enregistrer un ticket de caisse',
     description: 'Enregistre un ticket (lu sur une photo) avec ses articles ventilés par enveloppe, puis lance le rapprochement : si un débit bancaire du même montant existe, il est comptabilisé automatiquement selon la ventilation. Indique la date d’achat exacte. Si une ligne est illisible, demande à l’utilisateur.',

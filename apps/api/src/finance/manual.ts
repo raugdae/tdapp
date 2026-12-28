@@ -159,6 +159,8 @@ export function reverseManual(db: DB, id: number, date: string, opt: WriteOption
       throw conflict(e.source === 'reversal' ? 'Une contre-passation ne se contre-passe pas : repassez l\'écriture d\'origine' : 'Écriture issue du rapprochement bancaire : à corriger depuis le rapprochement');
     }
     if (db.prepare('SELECT 1 FROM bank_transactions WHERE entry_id = ?').get(id)) throw conflict('Écriture liée à un mouvement bancaire : à corriger depuis le rapprochement');
+    const card = db.prepare("SELECT l.statement_id FROM card_statement_lines l JOIN card_statements s ON s.id = l.statement_id WHERE l.entry_id = ? AND s.status = 'posted'").get(id) as { statement_id: number } | undefined;
+    if (card) throw conflict(`Écriture du relevé de carte #${card.statement_id} : annulez le relevé entier (cancel_card_statement), puis repassez-le corrigé`);
     const done = db.prepare('SELECT id FROM journal_entries WHERE reverses_id = ?').get(id) as { id: number } | undefined;
     if (done) throw conflict(`Écriture déjà contre-passée (#${done.id})`);
     if (date < String(e.entry_date)) throw badRequest('La contre-passation ne peut pas précéder l\'écriture d\'origine');

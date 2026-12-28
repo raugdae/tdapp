@@ -8,6 +8,7 @@ import { coerceField } from '../resources/validate.ts';
 import { createEntry, updateDraft, postEntry, reverseEntry, deleteDraft, getEntry, balances, signedBalance } from './ledger.ts';
 import { envelopeSummary, envelopeMovements } from './envelopes.ts';
 import { manualEntry, valuation, reverseManual } from './manual.ts';
+import { postCardStatement, cancelCardStatement } from './card.ts';
 import { todayLocal, monthOf, addDays } from '../util/dates.ts';
 
 function optDate(ctx: Ctx, name: string): string | undefined {
@@ -115,6 +116,26 @@ export function registerFinanceRoutes(r: Router): void {
     const date = b.date === undefined ? todayLocal() : String(coerceField('date', { type: 'date' }, b.date));
     const res = reverseManual(ctx.db, id, date, flags(b));
     if (!res.dry_run) log(ctx, 'reverse', 'journal_entry', id, { reversal_id: (res.entry as unknown as { id: number }).id });
+    return res;
+  });
+
+  // ---------------- Relevés de carte de crédit ----------------
+  r.post('/api/finance/card-statements', async (ctx) => {
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = postCardStatement(ctx.db, strip(b), flags(b));
+    if (!res.dry_run) {
+      log(ctx, 'create', 'card_statement', Number(res.statement_id), { statement_date: res.statement_date, mode: res.mode, total_cents: (res.control as { total_cents: number }).total_cents });
+      ctx.res.statusCode = 201;
+    }
+    return res;
+  });
+
+  r.post('/api/finance/card-statements/:id/cancel', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const date = b.date === undefined ? undefined : String(coerceField('date', { type: 'date' }, b.date));
+    const res = cancelCardStatement(ctx.db, id, date, flags(b));
+    if (!res.dry_run) log(ctx, 'cancel', 'card_statement', id, { date });
     return res;
   });
 

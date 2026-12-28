@@ -122,6 +122,21 @@ function markPlannedPaid(db: DB, p: Row): void {
   if (p.document_id) db.prepare("UPDATE documents SET status = 'done', updated_at = ? WHERE id = ?").run(nowIso(), p.document_id as number);
 }
 
+/** Ventilation d'un ticket par enveloppe (compte de charge de l'enveloppe), complétée ou ramenée au montant payé. */
+export function receiptSplits(db: DB, r: Row, amount: number): Split[] {
+  const items = db.prepare('SELECT envelope_id, SUM(total_cents) AS total FROM receipt_items WHERE receipt_id = ? GROUP BY envelope_id').all(r.id as number) as { envelope_id: number | null; total: number }[];
+  const fallback = fallbackAccount(db, 'expense');
+  let splits: Split[] = items.filter((i) => i.total > 0).map((i) => ({ account_id: envelopeAccount(db, i.envelope_id) ?? fallback, envelope_id: i.envelope_id, amount_cents: Number(i.total) }));
+  const diff = amount - splits.reduce((s, x) => s + x.amount_cents, 0);
+  if (diff > 0) {
+    const rule = db.prepare('SELECT * FROM counterparty_rules WHERE pattern = ?').get(normalizeCounterparty(r.merchant as string) ?? '') as Row | undefined;
+    splits.push({ account_id: (rule?.account_id as number) ?? splits[0]?.account_id ?? fallback, envelope_id: (rule?.envelope_id as number | null) ?? splits[0]?.envelope_id ?? null, amount_cents: diff, memo: 'Solde du ticket' });
+  } else if (diff < 0) {
+    splits = [{ account_id: splits[0]?.account_id ?? fallback, envelope_id: splits[0]?.envelope_id ?? null, amount_cents: amount, memo: 'Ticket (détail ≠ total)' }];
+  }
+  return splits;
+}
+
 export interface ReconcileResult {
   examined: number;
   booked: { payments: number; receipts: number; transfers: number; cash: number; fees: number };
@@ -169,6 +184,16 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
       }
 
       if (debit) {
+        // 1b) Paiement d'une carte de crédit (règle apprise vers un compte de dettes, ex. Viseca → 2000) : jamais une dépense
+        const debtRule = db.prepare(
+          "SELECT r.account_id FROM counterparty_rules r JOIN accounts a ON a.id = r.account_id WHERE r.pattern = ? AND a.type = 'liability' AND a.archived = 0",
+        ).get(normalizeCounterparty(t.counterparty) ?? '') as { account_id: number } | undefined;
+        if (debtRule) {
+          bookTransaction(db, t.id, [{ account_id: debtRule.account_id, amount_cents: amount }], `Paiement carte de crédit – ${who}`);
+          res.booked.transfers++;
+          continue;
+        }
+
         // 2) Référence QR identique à une facture enregistrée → certitude
         const ref = cleanRef(t.reference);
         if (ref.length >= 10) {
@@ -204,21 +229,12 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
         // 4) Ticket de caisse au montant exact, acheté le jour même ou peu avant
         const day = t.purchased_at?.slice(0, 10);
         const receipts = db.prepare(
-          `SELECT * FROM receipts WHERE bank_tx_id IS NULL AND total_cents = ? AND purchased_on BETWEEN ? AND ?
+          `SELECT * FROM receipts WHERE bank_tx_id IS NULL AND card_statement_id IS NULL AND total_cents = ? AND purchased_on BETWEEN ? AND ?
            ORDER BY ABS(julianday(purchased_on) - julianday(?))`,
         ).all(amount, day ?? addDays(t.booked_on, -5), day ?? t.booked_on, day ?? t.booked_on) as Row[];
         if (receipts.length === 1 || (receipts.length > 1 && day && receipts.filter((r) => r.purchased_on === day).length === 1)) {
           const r = receipts.length === 1 ? receipts[0]! : receipts.find((x) => x.purchased_on === day)!;
-          const items = db.prepare('SELECT envelope_id, SUM(total_cents) AS total FROM receipt_items WHERE receipt_id = ? GROUP BY envelope_id').all(r.id as number) as { envelope_id: number | null; total: number }[];
-          const fallback = fallbackAccount(db, 'expense');
-          let splits: Split[] = items.filter((i) => i.total > 0).map((i) => ({ account_id: envelopeAccount(db, i.envelope_id) ?? fallback, envelope_id: i.envelope_id, amount_cents: Number(i.total) }));
-          const diff = amount - splits.reduce((s, x) => s + x.amount_cents, 0);
-          if (diff > 0) {
-            const rule = rules.get(normalizeCounterparty(r.merchant as string) ?? '') as Row | undefined;
-            splits.push({ account_id: (rule?.account_id as number) ?? splits[0]?.account_id ?? fallback, envelope_id: (rule?.envelope_id as number | null) ?? splits[0]?.envelope_id ?? null, amount_cents: diff, memo: 'Solde du ticket' });
-          } else if (diff < 0) {
-            splits = [{ account_id: splits[0]?.account_id ?? fallback, envelope_id: splits[0]?.envelope_id ?? null, amount_cents: amount, memo: 'Ticket (détail ≠ total)' }];
-          }
+          const splits = receiptSplits(db, r, amount);
           db.prepare('UPDATE receipts SET bank_tx_id = ? WHERE id = ?').run(t.id, r.id as number);
           bookTransaction(db, t.id, splits, `${r.merchant} – ticket du ${fmtDate(String(r.purchased_on))}`, { source: 'receipt' });
           res.booked.receipts++;

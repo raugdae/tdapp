@@ -16,6 +16,7 @@ const ALLOWED: [string, RegExp][] = ([
   ['GET', '/api/envelopes'], ['POST', '/api/envelopes'], ['PATCH', `/api/envelopes/${ID}`],
   ['GET', `/api/finance/ledger/${ID}`], ['GET', `/api/journal/${ID}`],
   ['POST', '/api/finance/manual-entries'], ['POST', '/api/finance/valuations'], ['POST', `/api/finance/manual-entries/${ID}/reverse`],
+  ['POST', '/api/finance/card-statements'], ['POST', `/api/finance/card-statements/${ID}/cancel`],
   ['GET', '/api/finance/envelopes'], ['GET', `/api/finance/envelopes/${ID}/movements`],
   ['GET', '/api/task-categories'], ['POST', '/api/task-categories'], ['PATCH', `/api/task-categories/${ID}`],
   ['GET', '/api/projects'], ['GET', `/api/projects/${ID}`], ['POST', '/api/projects'], ['PATCH', `/api/projects/${ID}`],

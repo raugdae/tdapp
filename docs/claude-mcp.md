@@ -29,6 +29,7 @@ Révocation : TDApp → **Paramètres → Claude (connecteur MCP) → Déconnect
 | `plan_payment`, `get_envelopes`, `save_envelope` | paiements planifiés, budgets du mois (épargne approvisionnée à la main), patrimoine net, détail des dépenses d’une enveloppe, création d’enveloppes (avec l’accord de l’utilisateur) |
 | `list_transactions_to_process`, `book_transaction`, `add_receipt` | rapprochement bancaire, tickets ventilés |
 | `get_account_ledger`, `post_manual_entry`, `set_securities_value`, `reverse_entry` | écritures hors banque : grand livre d’un compte, écriture manuelle (ni banque, ni charge, ni enveloppe ; doublon refusé), valeur des titres fixée à une date (écart contre 3810, ou 2900 pour une reprise), annulation par contre-passation. Toujours un aperçu d’abord, écriture seulement avec `confirmed=true` après accord |
+| `post_card_statement`, `cancel_card_statement` | relevé de carte de crédit (2000) : achats à leur date dans leur enveloppe, intérêts et frais en 6900, paiement repris du relevé bancaire (jamais inventé, jamais une dépense), contrôle solde précédent − paiements + intérêts + achats = total, tickets déjà saisis repris sans doublon, relevé déjà repris par une écriture d’ouverture reclassé contre 2900 ; annulation globale par contre-passation. Aperçu d’abord, `confirmed=true` après accord |
 | `use_joker` | joker (max 2/mois, contrôlé par le serveur ; uniquement sur demande explicite) |
 | `list_open_questions`, `answer_question` | questions en suspens |
 
