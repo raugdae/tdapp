@@ -7,6 +7,7 @@ import type { DB } from '../db/index.ts';
 export const BASE_ACCOUNTS: [code: string, name: string, type: string, isBank: number][] = [
   ['1000', 'Caisse (espèces)', 'asset', 0],
   ['1020', 'Compte courant', 'asset', 1],
+  ['1050', 'Badge Bell', 'asset', 0],
   ['1021', 'Compte épargne', 'asset', 1],
   ['1060', 'Titres (actions, fonds)', 'asset', 0],
   ['1176', 'Impôt anticipé à récupérer', 'asset', 0],
@@ -52,8 +53,20 @@ export function installBaseChart(db: DB, withEnvelopes = true): Record<string, n
       const env = db.prepare('INSERT INTO envelopes (name, kind, expense_account_id, color, position) VALUES (?, ?, ?, ?, ?)');
       BASE_ENVELOPES.forEach(([name, kind, account, color], i) => env.run(name, kind, ids[account]!, color, i));
     }
+    installBadge(db, ids['1050']!);
   } else {
     for (const r of db.prepare('SELECT id, code FROM accounts').all() as { id: number; code: string }[]) ids[r.code] = r.id;
   }
   return ids;
+}
+
+/** Badge repas Bell (porte-monnaie prépayé) : suivi dès le 01.01.2027, boutons à prix fixe (voir migration 011). */
+function installBadge(db: DB, accountId: number): void {
+  if ((db.prepare('SELECT COUNT(*) n FROM wallets').get() as { n: number }).n) return;
+  const cantine = db.prepare("SELECT id FROM envelopes WHERE name = 'Cantine' AND archived = 0 ORDER BY id LIMIT 1").get() as { id: number } | undefined;
+  const w = Number(db.prepare("INSERT INTO wallets (name, account_id, start_on, adjust_envelope_id, recharge_pattern) VALUES ('Badge Bell', ?, '2027-01-01', ?, 'Bell-5871 Cheseaux R')")
+    .run(accountId, cantine?.id ?? null).lastInsertRowid);
+  const ins = db.prepare('INSERT INTO wallet_buttons (wallet_id, label, price_cents, envelope_id, position) VALUES (?, ?, ?, ?, ?)');
+  ([['Repas', 650], ['Café', 100], ['Petit-déj', null], ['Dessert', null]] as [string, number | null][])
+    .forEach(([label, price], i) => ins.run(w, label, price, cantine?.id ?? null, i));
 }

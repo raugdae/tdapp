@@ -295,6 +295,48 @@ export const envelopes: ResourceDef = {
   },
 };
 
+// Porte-monnaie prépayé (badge repas) : réglages modifiables ; création, ouverture et écritures via /api/wallets
+export const wallets: ResourceDef = {
+  path: 'wallets-config',
+  table: 'wallets',
+  entity: 'wallet',
+  shape: {
+    name: s(80, true),
+    adjust_envelope_id: nref('envelopes'),
+    recharge_pattern: ns(100),
+    recharge_step_cents: { type: 'cents' as const, min: 100, max: 100_000 },
+    archived: bool,
+  },
+  ops: { create: false, delete: false },
+  sortable: ['name'],
+  defaultSort: 'name',
+};
+
+// Boutons à prix fixe du badge (prix vide = montant demandé au clic)
+export const walletButtons: ResourceDef = {
+  path: 'wallet-buttons',
+  table: 'wallet_buttons',
+  entity: 'wallet_button',
+  shape: {
+    wallet_id: ref('wallets'),
+    label: s(40, true),
+    price_cents: { type: 'cents' as const, nullable: true, min: 1, max: 100_000 },
+    envelope_id: nref('envelopes'),
+    position: { type: 'int', min: 0, max: 10_000 },
+    archived: bool,
+  },
+  filters: { wallet_id: ref('wallets', false), archived: bool },
+  sortable: ['position', 'label'],
+  defaultSort: 'position',
+  beforeWrite(_ctx, data, mode) {
+    if (mode === 'update') delete data.wallet_id;
+  },
+  beforeDelete(ctx, existing) {
+    const used = ctx.db.prepare('SELECT 1 FROM wallet_movements WHERE button_id = ?').get(existing.id as number);
+    if (used) throw conflict('Bouton déjà utilisé : archivez-le plutôt que de le supprimer');
+  },
+};
+
 export const envelopeAllocations: ResourceDef = {
   path: 'envelope-allocations',
   table: 'envelope_allocations',
@@ -464,6 +506,6 @@ export const auditLog: ResourceDef = {
 
 export const ALL_RESOURCES: ResourceDef[] = [
   tasks, taskCategories, projects, documents, availability, scheduleBlocks,
-  accounts, envelopes, envelopeAllocations, plannedPayments, bankTransactions, receipts, receiptItems,
+  accounts, envelopes, envelopeAllocations, wallets, walletButtons, plannedPayments, bankTransactions, receipts, receiptItems,
   questions, notifications, auditLog,
 ];

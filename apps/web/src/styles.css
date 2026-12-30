@@ -284,3 +284,11 @@ label.inline { display: inline-flex; gap: .4rem; align-items: center; }
 
 /* ---- Glisser-déposer de documents */
 .page.dropping { outline: 2px dashed var(--primary); outline-offset: 6px; border-radius: var(--radius); }
+
+/* Badge repas : boutons à prix fixe */
+.wallet-buttons { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); }
+.wallet-btn { display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; padding: .85rem 1rem; text-align: left; min-height: 5.5rem; }
+.wallet-btn:hover:not(:disabled) { border-color: var(--primary); }
+.wallet-btn-label { font-weight: 700; font-size: 1.05rem; }
+.wallet-btn-price { font-size: 1.25rem; font-variant-numeric: tabular-nums; color: var(--primary); }
+.wallet-form .row.wrap { align-items: flex-end; }

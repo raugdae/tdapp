@@ -10,6 +10,7 @@ import { envelopeSummary, envelopeMovements } from './envelopes.ts';
 import { manualEntry, valuation, reverseManual } from './manual.ts';
 import { postCardStatement, cancelCardStatement } from './card.ts';
 import { allocationOf, reallocate, canReallocate } from './reallocate.ts';
+import { listWallets, walletSummary, walletMovements, walletDebit, walletUndo, walletAdjust } from './wallet.ts';
 import { todayLocal, monthOf, addDays } from '../util/dates.ts';
 import { bookJoker, isJokerEntry } from '../bank/reconcile.ts';
 import { unbookTransaction } from '../bank/roundup.ts';
@@ -100,6 +101,43 @@ export function registerFinanceRoutes(r: Router): void {
     const e = deleteDraft(ctx.db, id);
     log(ctx, 'delete', 'journal_entry', id, e);
     return { ok: true };
+  });
+
+  // ---------------- Porte-monnaie prépayé (badge repas) ----------------
+  r.get('/api/wallets', (ctx) => ({ items: listWallets(ctx.db) }));
+  r.get('/api/wallets/:id', (ctx) => walletSummary(ctx.db, parseId(ctx.params.id)));
+  r.get('/api/wallets/:id/movements', (ctx) =>
+    walletMovements(ctx.db, parseId(ctx.params.id), Number(ctx.url.searchParams.get('limit') ?? 100) || 100));
+
+  r.post('/api/wallets/:id/debits', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const { dry_run, ...b } = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = walletDebit(ctx.db, id, b, { dryRun: dry_run === true });
+    if (!res.dry_run) {
+      ctx.res.statusCode = 201;
+      log(ctx, 'wallet_debit', 'wallet', id, { entry_id: (res.entry as { id: number }).id, label: res.label, amount_cents: res.amount_cents });
+    }
+    return res;
+  });
+
+  r.post('/api/wallets/:id/undo', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const b = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = walletUndo(ctx.db, id, { dryRun: b.dry_run === true });
+    if (!res.dry_run) log(ctx, 'wallet_undo', 'wallet', id, { undone: res.undone, reversal_id: (res.reversal as { id: number }).id });
+    return res;
+  });
+
+  r.post('/api/wallets/:id/adjust', async (ctx) => {
+    const id = parseId(ctx.params.id);
+    const { dry_run, ...b } = ((await ctx.body()) ?? {}) as Record<string, unknown>;
+    const res = walletAdjust(ctx.db, id, b, { dryRun: dry_run === true });
+    if (!res.dry_run && !res.unchanged) {
+      log(ctx, res.kind === 'opening' ? 'wallet_open' : 'wallet_adjust', 'wallet', id, {
+        ticket_balance_cents: res.ticket_balance_cents, difference_cents: res.difference_cents, entry_id: (res.entry as { id?: number } | null)?.id ?? null,
+      });
+    }
+    return res;
   });
 
   // ---------------- Écritures hors banque (titres, reprises) : utilisées par le MCP ----------------

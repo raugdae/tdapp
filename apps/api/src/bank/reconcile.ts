@@ -6,6 +6,7 @@ import { addDays, nextOccurrence } from '../util/dates.ts';
 import { normalizeCounterparty } from './camt.ts';
 import { isRoundupCredit, linkRoundups, roundupEnvelope, type RoundupResult } from './roundup.ts';
 import { planTransfer, reuseMirrorEntry, attachMirror, type Leg } from './transfers.ts';
+import { rechargeWallet } from '../finance/wallet.ts';
 
 /**
  * Rapprochement débits/crédits bancaires ↔ factures, paiements planifiés, tickets.
@@ -211,6 +212,14 @@ export function autoReconcile(db: DB, opts: { accountId?: number } = {}): Reconc
         ).get(normalizeCounterparty(t.counterparty) ?? '') as { account_id: number } | undefined;
         if (debtRule) {
           bookTransaction(db, t.id, [{ account_id: debtRule.account_id, amount_cents: amount }], `Paiement carte de crédit – ${who}`);
+          res.booked.transfers++;
+          continue;
+        }
+
+        // 1c) Recharge du badge repas (contrepartie du badge, montant rond, dès le début du suivi) : virement vers le badge, pas une dépense
+        const wallet = rechargeWallet(db, t, amount);
+        if (wallet) {
+          bookTransaction(db, t.id, [{ account_id: wallet.account_id, amount_cents: amount, memo: `Recharge ${wallet.name}` }], `Recharge ${wallet.name}`);
           res.booked.transfers++;
           continue;
         }

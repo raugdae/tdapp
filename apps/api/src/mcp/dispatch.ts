@@ -18,6 +18,8 @@ const ALLOWED: [string, RegExp][] = ([
   ['GET', `/api/journal/${ID}/allocation`], ['POST', `/api/journal/${ID}/reallocate`],
   ['POST', '/api/finance/manual-entries'], ['POST', '/api/finance/valuations'], ['POST', `/api/finance/manual-entries/${ID}/reverse`],
   ['POST', '/api/finance/card-statements'], ['POST', `/api/finance/card-statements/${ID}/cancel`],
+  ['GET', '/api/wallets'], ['GET', `/api/wallets/${ID}`], ['GET', `/api/wallets/${ID}/movements`],
+  ['POST', `/api/wallets/${ID}/debits`], ['POST', `/api/wallets/${ID}/undo`], ['POST', `/api/wallets/${ID}/adjust`],
   ['GET', '/api/finance/envelopes'], ['GET', `/api/finance/envelopes/${ID}/movements`],
   ['GET', '/api/task-categories'], ['POST', '/api/task-categories'], ['PATCH', `/api/task-categories/${ID}`],
   ['GET', '/api/projects'], ['GET', `/api/projects/${ID}`], ['POST', '/api/projects'], ['PATCH', `/api/projects/${ID}`],

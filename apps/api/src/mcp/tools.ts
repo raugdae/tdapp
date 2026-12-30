@@ -120,6 +120,19 @@ async function entryOf(c: Caller, a: Json): Promise<number> {
   return t.entry_id;
 }
 
+/** Badge repas visé : par son nom, sinon le seul badge actif. */
+async function walletOf(c: Caller, name: unknown): Promise<Json & { id: number; buttons: Json[] }> {
+  const list = (await callApi<{ items: (Json & { id: number; buttons: Json[] })[] }>(c, 'GET', '/api/wallets')).items;
+  if (!list.length) bad('Aucun badge configuré');
+  if (name !== undefined && name !== null && name !== '') {
+    const w = list.find((x) => norm(String(x.name)) === norm(String(name)));
+    if (!w) bad(`Badge inconnu « ${String(name)} ». Disponibles : ${list.map((x) => x.name).join(', ')}`);
+    return w;
+  }
+  if (list.length > 1) bad(`Plusieurs badges : précise wallet (${list.map((x) => x.name).join(', ')})`);
+  return list[0]!;
+}
+
 function pick(args: Json, keys: string[]): Json {
   const out: Json = {};
   for (const k of keys) if (args[k] !== undefined) out[k] = args[k];
@@ -950,6 +963,78 @@ export const TOOLS: ToolDef[] = [
       }
       return confirmNote(compact(await callApi<Json>(c, 'POST', `/api/journal/${id}/reallocate`, {
         splits, ...(a.reason ? { reason: a.reason } : {}), dry_run: a.confirmed !== true,
+      })) as Json);
+    },
+  },
+  {
+    name: 'get_badge',
+    title: 'Badge repas : solde et mouvements',
+    description: 'Badge repas (porte-monnaie prépayé, ex. « Badge Bell ») : solde calculé, boutons à prix fixe (libellé, prix, enveloppe ; prix vide = montant à demander), dernier débit annulable, et les derniers mouvements (recharge = virement depuis la banque, debit = achat sur une enveloppe, adjust = ajustement au ticket, opening = solde d’ouverture, reversal = annulation). opened=false : le solde d’ouverture n’est pas encore saisi (adjust_badge_balance).',
+    inputSchema: obj({ wallet: str('Nom du badge (défaut : le seul badge)'), limit: int('Nombre de mouvements (défaut 30)') }),
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (c, a) => {
+      const w = await walletOf(c, a.wallet);
+      const m = await callApi<Json>(c, 'GET', `/api/wallets/${w.id}/movements?limit=${Math.min(Number(a.limit) || 30, 200)}`);
+      return compact({ ...w, movements: m.items });
+    },
+  },
+  {
+    name: 'add_badge_debit',
+    title: 'Badge repas : ajouter un débit',
+    description: 'Passe un achat payé avec le badge : dépense sur l’enveloppe, débitée du compte du badge, datée du jour (ou de date). Soit button (libellé d’un bouton de get_badge, ex. « Repas » : prix et enveloppe du bouton ; amount_chf si le bouton n’a pas de prix), soit une saisie libre : amount_chf + label + envelope (ex. vitrine → Courses, soda → Cantine). Seulement sur demande explicite de l’utilisateur (« j’ai pris un repas et un café ») : un appel par article. Erreur de saisie → undo_badge_debit.',
+    inputSchema: obj({
+      wallet: str('Nom du badge (défaut : le seul badge)'),
+      button: str('Libellé du bouton (ex. « Repas », « Café »)'),
+      amount_chf: num('Montant CHF (saisie libre, ou bouton sans prix)'),
+      label: str('Libellé (saisie libre)'),
+      envelope: str('Enveloppe (saisie libre ; défaut : celle du bouton)'),
+      date: date('Date (défaut : aujourd’hui)'),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const w = await walletOf(c, a.wallet);
+      const body: Json = {};
+      if (a.button) {
+        const btn = (w.buttons as Json[]).find((b) => norm(String(b.label)) === norm(String(a.button)));
+        if (!btn) bad(`Bouton inconnu « ${String(a.button)} ». Disponibles : ${(w.buttons as Json[]).map((b) => b.label).join(', ')}`);
+        body.button_id = btn.id;
+      }
+      if (a.amount_chf !== undefined) body.amount_cents = toCents(a.amount_chf, 'amount_chf');
+      if (a.label) body.label = a.label;
+      if (a.envelope) body.envelope_id = await envelopeId(c, a.envelope);
+      if (a.date) body.date = a.date;
+      return compact(await callApi(c, 'POST', `/api/wallets/${w.id}/debits`, body));
+    },
+  },
+  {
+    name: 'undo_badge_debit',
+    title: 'Badge repas : annuler le dernier débit',
+    description: `Annule le dernier débit encore actif du badge par contre-passation (jamais de suppression), à sa date : l’enveloppe et le solde du badge sont rétablis. ${CONFIRM}`,
+    inputSchema: obj({
+      wallet: str('Nom du badge (défaut : le seul badge)'),
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' },
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const w = await walletOf(c, a.wallet);
+      return confirmNote(compact(await callApi<Json>(c, 'POST', `/api/wallets/${w.id}/undo`, { dry_run: a.confirmed !== true })) as Json);
+    },
+  },
+  {
+    name: 'adjust_badge_balance',
+    title: 'Badge repas : ajuster le solde (ticket)',
+    description: `Aligne le badge sur le solde imprimé sur le ticket de caisse. Badge pas encore ouvert (opened=false) : ce solde devient le solde d’ouverture au premier jour du suivi (contrepartie 2900). Ensuite : l’écart ticket − solde calculé (à date, défaut aujourd’hui) est passé en Cantine (écart négatif = achats non saisis) ou rendu à Cantine (écart positif = débits saisis en trop). ${CONFIRM}`,
+    inputSchema: obj({
+      wallet: str('Nom du badge (défaut : le seul badge)'),
+      balance_chf: num('Solde affiché sur le ticket, CHF'),
+      date: date('Date du ticket (défaut : aujourd’hui)'),
+      confirmed: { type: 'boolean', description: 'true seulement après l’accord explicite de l’utilisateur sur l’aperçu' },
+    }, ['balance_chf']),
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    run: async (c, a) => {
+      const w = await walletOf(c, a.wallet);
+      return confirmNote(compact(await callApi<Json>(c, 'POST', `/api/wallets/${w.id}/adjust`, {
+        balance_cents: toCents(a.balance_chf, 'balance_chf'), ...(a.date ? { date: a.date } : {}), dry_run: a.confirmed !== true,
       })) as Json);
     },
   },
